@@ -50,3 +50,6 @@ games/
 - `Engine.screen(html)`, `Engine.topbar(level)`, `Engine.result(level, {...})` — для своих экранов.
 - `Engine.progress()` / `Engine.save()` — доступ к прогрессу.
 - `Engine.lesson(levelId, { start, autoplay, back })`, `Engine.lessons()`, `Engine.check(levelId)` — урок / список уроков / проверка.
+
+## Публикация
+Перед каждым `git push` запускай `python release.py`: он ставит всем .js/.css метку версии `?v=…` (иначе браузеры до 10 минут и дольше показывают старые файлы из кэша) и пишет «версия ДД.ММ ЧЧ:ММ» в правый нижний угол страницы — по ней видно, что открылась свежая.
