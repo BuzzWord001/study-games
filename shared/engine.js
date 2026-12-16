@@ -589,11 +589,13 @@
     if (t && lessonOf(t)) return t;
     return hasLessons() ? "?" : null;
   }
+  // метка версии из <script src="engine.js?v=..."> (ставит release.py) — чтобы браузер не играл старую озвучку из кэша
+  var BUILD = (function () { var sc = document.currentScript || document.querySelector('script[src*="engine.js"]'); var m = sc && /[?&]v=(\d+)/.exec(sc.src); return m ? m[1] : ""; })();
   function audioSrc(id, n, sl) {
     if (sl && sl.audio) return sl.audio;
     var b = G.audioBase != null ? G.audioBase : "audio/";
     if (typeof b === "function") return b(id, n + 1);
-    return b + id + "_" + (n < 9 ? "0" : "") + (n + 1) + ".mp3";
+    return b + id + "_" + (n < 9 ? "0" : "") + (n + 1) + ".mp3" + (BUILD ? "?v=" + BUILD : "");
   }
   function astat(id) { return audioStat[id] || (audioStat[id] = { ok: 0, fail: 0 }); }
   function audioMissing(id, src) { var a = astat(id); return !!audioBad[src] || (a.fail >= 2 && !a.ok); }
