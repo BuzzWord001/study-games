@@ -19,3 +19,14 @@
 .valley .ripple{animation:twinkle 5s ease-in-out infinite}
 .leafscene.raster ~ .wrap .glass{background:rgba(255,255,255,.78)}
 @media (prefers-reduced-motion:reduce){ .valley *{animation:none!important} }
+/* схемы процессов и Лаб. №6 из svg.js (класс lsx): показываем крупнее обычной иконки */
+.ls-ic.one .ls-icpic svg.lsx{max-width:min(100%,330px);max-height:31vh;max-height:31svh}
+.ls-icons .ls-icpic svg.lsx{max-width:150px;max-height:150px}
+.fb-demo .ls-ic.one .ls-icpic svg.lsx{max-width:170px;max-height:150px}
+@media (max-width:560px){
+  .ls-ic.one .ls-icpic svg.lsx{max-height:21vh;max-height:21svh}
+  .ls-icons:has(svg.lsx){grid-template-columns:repeat(4,1fr);gap:4px}
+  .ls-icons .ls-icpic svg.lsx{max-height:76px}
+  .ls-icons:has(svg.lsx) .ls-ic{padding:4px 2px}
+  .ls-icons:has(svg.lsx) figcaption{font-size:11.5px}
+}

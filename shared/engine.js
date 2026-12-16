@@ -343,7 +343,8 @@
     if (l.cheat) return cheat(l);
     if (l.cards) return cards(l);
     if (w === "explore" && l.explore && stage(l.explore)) return explore(l, function () { startCheck(l); }, lessonOf(l.id) ? function () { lesson(l.id, { autoplay: true }); } : null);
-    if (lessonOf(l.id) && (w === "lesson" || (w !== "check" && !lstate(l.id).seen))) return lesson(l.id, {});
+    var wo = wantOpt; wantOpt = null;
+    if (lessonOf(l.id) && (w === "lesson" || (w !== "check" && !lstate(l.id).seen))) return lesson(l.id, (w === "lesson" && wo) || {});
     startCheck(l, !lessonOf(l.id) && w !== "check");
   }
   // проверка знаний (шаги уровня). withExplore — показать «Изучи схему» перед первым прохождением (если у уровня нет урока)
@@ -570,11 +571,15 @@
     return s;
   }
   function lpref() {
-    var d = { speed: 1, subs: 1, auto: 1, tts: 0 };
+    var d = { speed: 1, subs: 1, auto: 1, tts: 0, vol: 1, mute: 0 };
     if (!P.lp || typeof P.lp !== "object") P.lp = {};
     for (var k in d) if (P.lp[k] == null) P.lp[k] = d[k];
+    var v = +P.lp.vol; P.lp.vol = isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
     return P.lp;
   }
+  // громкость звука (0..1) с учётом «без звука» — для голоса урока, голоса браузера и любых звуков игры (Engine.volume())
+  function sndVol() { var p = lpref(); return p.mute ? 0 : p.vol; }
+  var quietUntil = 0;   // после выхода из урока старый звук ещё ~80 мс затухает — новый не стартует поверх
   // урок, к которому относится шаг проверки: урок уровня, иначе — урок темы вопроса (у босса вопросы с tag)
   // (GAME.tagLessons = { tag: levelId } — если теги вопросов не совпадают с id уровней; иначе урок подберётся по смыслу — "?")
   function lessonFor(l, st) {
@@ -720,6 +725,70 @@
     again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.1-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M6.5 2.8v4.6h4.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
 
+  // ---------------- оглавление курса: темы (уровни) и подтемы (слайды урока) ----------------
+  // короткое имя слайда: подпись cap, иначе — начало текста
+  function slName(sl) {
+    var c = capList(sl);
+    if (c.length) { var t = c.join(" · "); return t.length > 44 ? c[0] : t; }
+    var s = plain(sl && sl.say).trim(); if (s.length <= 36) return s;
+    s = s.slice(0, 36); return s.slice(0, Math.max(s.lastIndexOf(" "), 20)) + "…";
+  }
+  function slKind(sl) { var sh = sl && sl.show; return !sh ? "📘" : sh.part || sh.parts || sh.stage ? "🔍" : sh.icon || sh.icons ? "🍃" : sh.eq ? "⚗" : sh.img ? "🖼" : "📘"; }
+  function navTopics() { return LEVELS.filter(function (l) { return lessonOf(l.id) || isPlay(l); }); }
+  function topicState(l) {
+    var s = (P.lessons && P.lessons[l.id]) || {}, st = P.stars[l.id] || 0, hasL = !!lessonOf(l.id);
+    if (st > 0 && (!hasL || s.done)) return "done";
+    if (st > 0 || (hasL && (s.done || s.at > 0 || (s.heard && Object.keys(s.heard).length)))) return "half";
+    return "next";
+  }
+  var NAV_MARK = { done: "✓", half: "◐", cur: "●", next: "○" };
+  var NAV_TXT = { done: "пройдена", half: "урок прослушан", cur: "сейчас", next: "впереди" };
+  // curId — открытая тема (или null — страница «Уроки»), k — текущая подтема; page — оглавление как страница (не боковая панель)
+  function navHTML(curId, k, page) {
+    var T = navTopics(), nDone = 0;
+    T.forEach(function (l) { if (topicState(l) === "done") nDone++; });
+    var openId = curId;
+    if (!openId) { for (var j = 0; j < T.length; j++) if (topicState(T[j]) !== "done") { openId = T[j].id; break; } }
+    var h = '<nav class="cn' + (page ? " cn-page" : "") + '" id="cn" aria-label="Темы курса">' +
+      (page ? "" : '<div class="cn-h"><div class="cn-title">' + esc(G.title || "Темы") + '</div><button class="cn-x" type="button" data-cn="close" aria-label="Скрыть список тем" title="Скрыть список тем"><span class="cn-xw">«</span><span class="cn-xm">✕</span></button></div>') +
+      '<div class="cn-prog"><span>Пройдено <b>' + nDone + "</b> из " + T.length + " " + plural(T.length, "темы", "тем", "тем") + '</span><i><u style="width:' + Math.round(nDone / Math.max(1, T.length) * 100) + '%"></u></i></div>' +
+      '<div class="cn-list" id="cnList">';
+    T.forEach(function (l, n) {
+      var L = lessonOf(l.id), s = (P.lessons && P.lessons[l.id]) || {}, heard = s.heard || {}, st = P.stars[l.id] || 0;
+      var stt = l.id === curId ? "cur" : topicState(l), opn = l.id === openId;
+      var sub = st ? '<span class="cn-stars" aria-label="' + st + ' из 3 звёзд">' + "★★★".slice(0, st) + '<s>' + "★★★".slice(st) + "</s></span>" : L ? L.slides.length + " " + plural(L.slides.length, "подтема", "подтемы", "подтем") : "проверка";
+      h += '<section class="cn-t s-' + stt + (opn ? " open" : "") + '" data-id="' + esc(l.id) + '" style="' + themeStyle(l) + '">' +
+        '<button class="cn-tb" type="button" data-cn="topic" aria-expanded="' + (opn ? "true" : "false") + '">' +
+        '<span class="cn-ico">' + ico(l) + '</span><span class="cn-tt"><b>' + esc(l.title || (L && L.title) || l.id) + "</b><small>" + sub + "</small></span>" +
+        '<span class="cn-st" title="' + NAV_TXT[stt] + '" aria-label="' + NAV_TXT[stt] + '">' + NAV_MARK[stt] + "</span></button>" +
+        '<div class="cn-subs">';
+      if (L) L.slides.forEach(function (sl, m) {
+        var cu = l.id === curId && m === k;
+        h += '<button class="cn-s' + (cu ? " cur" : "") + (heard[m] ? " heard" : "") + '" type="button" data-cn="slide" data-k="' + m + '"' + (cu ? ' aria-current="step"' : "") + ">" +
+          '<span class="cn-sn">' + (m + 1) + '</span><span class="cn-stx">' + esc(slName(sl)) + '</span><span class="cn-sm" aria-hidden="true"><span class="cn-eq"><i></i><i></i><i></i></span><span class="cn-ok">✓</span></span></button>';
+      });
+      h += '<button class="cn-chk" type="button" data-cn="check">▶ Проверка' + (st ? " · ещё раз" : "") + "</button></div></section>";
+    });
+    return h + "</div></nav>";
+  }
+  var wantOpt = null;   // опции урока при переходе к другой теме из оглавления: { start, autoplay }
+  // h: { jump(k) — подтема текущей темы, check() — проверка текущей темы, curId, close() }
+  function bindNav(root, h) {
+    h = h || {};
+    root.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-cn]"); if (!b || !root.contains(b)) return;
+      var act = b.getAttribute("data-cn"), t = b.closest(".cn-t"), id = t && t.getAttribute("data-id");
+      if (act === "close") { if (h.close) h.close(); return; }
+      if (act === "topic") {
+        var on = !t.classList.contains("open"); t.classList.toggle("open", on); b.setAttribute("aria-expanded", on ? "true" : "false");
+        if (on) later(function () { var r = t.getBoundingClientRect(), lr = t.parentNode.getBoundingClientRect(); if (r.bottom > lr.bottom) t.parentNode.scrollTop += Math.min(r.bottom - lr.bottom + 8, r.top - lr.top - 6); }, 30);
+        return;
+      }
+      if (act === "slide") { var k = +b.getAttribute("data-k"); if (id === h.curId && h.jump) return h.jump(k); want = "lesson"; wantOpt = { start: k, autoplay: true }; goLevel(id); return; }
+      if (act === "check") { if (id === h.curId && h.check) return h.check(); want = "check"; goLevel(id); }
+    });
+  }
+
   // opt: { start: номер слайда, autoplay: сразу говорить (вызывать из обработчика нажатия), back: функция «вернуться к вопросу» }
   function lesson(lid, opt) {
     opt = opt || {};
@@ -738,11 +807,12 @@
     ["wave", "talk", "point", "happy"].forEach(function (p) { var s = narrSrc(p); if (s) { var im = new Image(); im.src = s; } });
 
     var segs = "";
-    for (var k = 0; k < N; k++) segs += '<button type="button" class="ls-seg" data-k="' + k + '" aria-label="Слайд ' + (k + 1) + '"><i></i></button>';
+    for (var k = 0; k < N; k++) segs += '<button type="button" class="ls-seg" data-k="' + k + '" aria-label="Слайд ' + (k + 1) + ": " + esc(slName(S[k])) + '"><i></i></button>';
     var startHTML = resumeAt
       ? '<button class="btn primary xl" id="lsGo" type="button"><span>▶ Продолжить урок</span><small>с места, где остановился: слайд ' + (resumeAt + 1) + " из " + N + '</small></button><button class="btn ghost" id="lsFrom0" type="button">↺ Слушать с начала</button>'
       : '<button class="btn primary xl" id="lsGo" type="button"><span>▶ Слушать урок</span><small>' + N + " " + plural(N, "слайд", "слайда", "слайдов") + " · можно ставить на паузу и переслушивать</small></button>";
     var h = '<div class="topbar ls-top" style="' + themeStyle(l) + '"><button class="back" id="back" type="button" aria-label="В меню">← Меню</button>' +
+      '<button class="ls-navb" id="lsNavB" type="button" aria-label="Список тем" aria-expanded="false">☰<small>Темы</small></button>' +
       '<div class="tb-title"><span class="tb-ico">🎧</span><span class="tb-name">' + esc(L.title || l.title) + "</span></div>" +
       '<button class="ls-skip' + (back ? " is-back" : "") + '" id="lsSkip" type="button">' + (back ? "↩ К вопросу" : "К проверке ⏭") + "</button></div>" +
       '<div class="ls" id="ls" style="' + themeStyle(l) + '">' +
@@ -753,6 +823,7 @@
       '<div class="ls-cap" id="lsCap"></div><div class="ls-say" id="lsSay"></div><div class="ls-off">Субтитры выключены — слушай 🎧</div></section></div>' +
       '<div class="ls-dock" id="lsDock" style="' + themeStyle(l) + '"><div class="ls-dock-in">' +
       '<div class="ls-segs" id="lsSegs">' + segs + "</div>" +
+      '<button class="ls-now" id="lsNow" type="button" aria-label="Открыть список тем"></button>' +
       '<div class="ls-start" id="lsStart">' + startHTML + "</div>" +
       '<div class="ls-final" id="lsFinal" hidden>' + (back ? '<button class="btn primary xl" id="lsDone" type="button">↩ Понятно, вернуться к вопросу</button>'
         : '<button class="btn primary xl" id="lsDone" type="button"><span>Всё понятно? Начинаем проверку ▶</span></button>') +
@@ -767,19 +838,241 @@
       '<button class="lo" id="lsSubs" type="button" aria-pressed="' + (pf.subs ? "true" : "false") + '">💬 Текст</button>' +
       '<button class="lo" id="lsAuto" type="button" aria-pressed="' + (pf.auto ? "true" : "false") + '">⏩ Авто</button>' +
       (HAS_TTS ? '<button class="lo" id="lsTts" type="button" hidden title="Озвучки нет — пусть читает голос браузера" aria-pressed="' + (pf.tts ? "true" : "false") + '">🗣 Голос</button>' : "") +
-
-      "</div></div></div>";
+      "</div>" +
+      '<div class="ls-vol" id="lsVol" role="group" aria-label="Громкость">' +
+      '<button class="lv-mute" id="lsMute" type="button" aria-label="Выключить звук" title="Звук вкл/выкл (клавиша M)"></button>' +
+      '<input class="lv-rng" id="lsVolR" type="range" min="0" max="100" step="5" aria-label="Громкость" title="Громкость (клавиши ↑ ↓)">' +
+      '<span class="lv-val" id="lsVolV"></span></div>' +
+      "</div></div>" +
+      '<div class="ls-tip" id="lsTip" hidden></div>' +
+      '<div class="cn-bg" id="cnBg" hidden></div>' + navHTML(lid, i);
     screen(h, "lesson");
     var $ = function (id) { return document.getElementById(id); };
     var vis = $("lsVis"), bub = $("lsBub"), dock = $("lsDock"), fl = $("lsFlora"), fimg = $("lsFimg");
     var segEls = dock.querySelectorAll(".ls-seg");
-    offs.push(function () { gen++; clearTimeout(advT); clearInterval(tick); try { au.pause(); au.removeAttribute("src"); au.load(); } catch (e) {} if (HAS_TTS && mode === "tts") { try { speechSynthesis.cancel(); } catch (e) {} } });
+    offs.push(function () {   // выход из урока: мягко гасим звук, голос браузера — сразу
+      gen++; playing = false; clearTimeout(advT); clearInterval(tick); hideTip();
+      if (HAS_TTS) { try { speechSynthesis.cancel(); } catch (e) {} }
+      if (pre) { try { pre.removeAttribute("src"); pre.load(); } catch (e) {} pre = null; }
+      quietUntil = Date.now() + 90;
+      hush(function () { try { au.removeAttribute("src"); au.load(); } catch (e) {} }, 80);
+    });
 
-    function pad() { app.style.paddingBottom = (dock.offsetHeight + 14) + "px"; }
+    // ---- громкость и плавные переходы: старый звук затухает (~120 мс) и встаёт на паузу ДО старта нового, новый входит за ~60 мс ----
+    var FADE_OUT = 120, FADE_IN = 60, fadeIv = 0, quiet = null;
+    function vol() { return pf.mute ? 0 : pf.vol; }
+    function setV(v) { try { au.volume = Math.max(0, Math.min(1, v)); } catch (e) {} }
+    function ramp(to, ms, done) {
+      clearInterval(fadeIv); fadeIv = 0;
+      var from = au.volume, t0 = Date.now();
+      if (!(ms > 0) || Math.abs(to - from) < 0.01) { setV(to); if (done) done(); return; }
+      fadeIv = setInterval(function () {
+        var q = Math.min(1, (Date.now() - t0) / ms);
+        setV(from + (to - from) * q);
+        if (q >= 1) { clearInterval(fadeIv); fadeIv = 0; if (done) done(); }
+      }, 12);
+    }
+    // заглушить: cb вызовется, когда звук остановлен (ms=0 — сразу, напр. при сворачивании)
+    function hush(cb, ms) {
+      if (!quiet && au.paused) {
+        var w = quietUntil - Date.now();
+        if (cb) { if (w > 0) later(cb, w); else cb(); }
+        return;
+      }
+      if (!quiet) {
+        var q = quiet = { cbs: [] };
+        q.fin = function () { if (quiet !== q) return; clearInterval(fadeIv); fadeIv = 0; try { au.pause(); } catch (e) {} quiet = null; q.cbs.forEach(function (f) { f(); }); };
+        ramp(0, ms == null ? FADE_OUT : ms, q.fin);
+      }
+      var q2 = quiet;
+      if (!q2) { if (cb) cb(); return; }   // затухание уже закончилось (мгновенно)
+      if (cb) q2.cbs.push(cb);
+      if (ms === 0) q2.fin();
+    }
+    function playAu(g) {
+      au.muted = !!pf.mute; setV(0);
+      var p; try { p = au.play(); } catch (e) {}
+      if (p && p.then) p.then(function () { if (g === gen && !quiet) ramp(vol(), FADE_IN); }, function (e) {
+        if (g !== gen) return;
+        if (e && e.name === "NotAllowedError") { playing = false; started = false; $("lsStart").hidden = false; $("lsMain").hidden = true; ui(); pad(); }
+      });
+      else ramp(vol(), FADE_IN);
+    }
+    function volUI() {
+      var v = Math.round(pf.vol * 100), off = pf.mute || v === 0, m = $("lsMute"), r = $("lsVolR");
+      m.textContent = off ? "🔇" : v < 40 ? "🔈" : v < 75 ? "🔉" : "🔊";
+      m.setAttribute("aria-pressed", pf.mute ? "true" : "false");
+      m.setAttribute("aria-label", pf.mute ? "Включить звук" : "Выключить звук");
+      if (+r.value !== v) r.value = v;
+      r.style.setProperty("--p", v + "%");
+      r.setAttribute("aria-valuetext", pf.mute ? "без звука" : v + "%");
+      $("lsVolV").textContent = pf.mute ? "выкл" : v + "%";
+      $("lsVol").classList.toggle("muted", off);
+    }
+    // применить громкость к звучащему: <audio> — сразу; голос браузера — переговорить текущую фразу (громкость фразы задаётся при старте)
+    function applyVol(ttsToo) {
+      au.muted = !!pf.mute;
+      if (!quiet) { clearInterval(fadeIv); fadeIv = 0; if (!au.paused) setV(vol()); }
+      if (ttsToo && mode === "tts" && playing && HAS_TTS) { gen++; try { speechSynthesis.cancel(); } catch (e) {} ttsNext(gen); }
+      volUI();
+    }
+    function setVol(v, save1) { pf.vol = Math.max(0, Math.min(1, Math.round(v * 20) / 20)); if (pf.vol > 0) pf.mute = 0; applyVol(save1); if (save1) save(); }
+    function toggleMute() { if (pf.mute || pf.vol === 0) { pf.mute = 0; if (pf.vol === 0) pf.vol = 0.6; } else pf.mute = 1; save(); applyVol(true); }
+
+    // ---- подписи слайдов: всплывашка над полоской, «Сейчас: …», «☰ План урока» ----
+    var tip = $("lsTip"), tipK = -1, tipT = 0;
+    function showTip(k) {
+      var seg = segEls[k]; if (!seg) return;
+      clearTimeout(tipT); tipK = k;
+      var st = k === i ? "▶ сейчас" : ls.heard && ls.heard[k] ? "✓ прослушан" : "";
+      tip.innerHTML = '<span class="lt-ic">' + slKind(S[k]) + '</span><span class="lt-t"><b>' + (k + 1) + "</b> · " + esc(slName(S[k])) + "</span>" + (st ? '<small class="lt-st">' + st + "</small>" : "");
+      tip.hidden = false;
+      var r = seg.getBoundingClientRect(), W = document.documentElement.clientWidth, tw = tip.offsetWidth, th = tip.offsetHeight;
+      var cx = r.left + r.width / 2, x = Math.max(8, Math.min(W - tw - 8, cx - tw / 2)), y = r.top - th - 6;
+      if (y < 6) y = r.bottom + 6;
+      tip.style.left = x + "px"; tip.style.top = y + "px"; tip.style.setProperty("--ax", Math.max(14, Math.min(tw - 14, cx - x)) + "px");
+      segEls.forEach(function (s, n) { s.classList.toggle("tipon", n === k); });
+    }
+    function hideTip(ms) {
+      clearTimeout(tipT);
+      var f = function () { if (!tip) return; tip.hidden = true; tipK = -1; segEls.forEach(function (s) { s.classList.remove("tipon"); }); };
+      if (ms) tipT = setTimeout(f, ms); else f();
+    }
+    function nowUI() {
+      $("lsNow").innerHTML = '<span class="ln-k">Сейчас: <b>' + (i + 1) + "</b> из " + N + '&nbsp;·&nbsp;</span><span class="ln-t">' + esc(slName(S[i])) + "</span>";
+      $("lsNow").title = (i + 1) + " из " + N + " · " + slName(S[i]);
+    }
+    function jumpTo(k) { if (!started) { $("lsStart").hidden = true; $("lsMain").hidden = false; started = true; } go(k, true); }
+
+    // ---- оглавление курса: на ПК (≥1000px) — колонка слева (можно свернуть «, запоминается), на телефоне — выезжающая панель ----
+    var cn = $("cn"), cnBg = $("cnBg"), navOpen = false, navFrom = null;
+    var wideMQ = window.matchMedia ? window.matchMedia("(min-width:1000px)") : { matches: false };
+    function navPinned() { return wideMQ.matches && !pf.navOff; }
+    function navLayout() {
+      var pin = navPinned();
+      document.body.classList.toggle("cn-pin", pin);
+      document.body.classList.toggle("cn-wide", !!wideMQ.matches);
+      if (pin && navOpen) { navOpen = false; cnBg.hidden = true; cn.classList.remove("open"); }
+      $("lsNavB").setAttribute("aria-expanded", pin || navOpen ? "true" : "false");
+      cn.setAttribute("aria-hidden", pin || navOpen ? "false" : "true");
+      if (pin) cn.removeAttribute("inert"); else if (!navOpen) cn.setAttribute("inert", "");
+      pad();
+    }
+    function navScroll(smooth) {
+      var list = $("cnList"), c = cn.querySelector(".cn-s.cur") || cn.querySelector(".cn-t.s-cur"); if (!list || !c) return;
+      var lr = list.getBoundingClientRect(), r = c.getBoundingClientRect();
+      if (r.top < lr.top + 8 || r.bottom > lr.bottom - 8) {
+        var to = list.scrollTop + (r.top - lr.top) - list.clientHeight / 2 + r.height / 2;
+        try { list.scrollTo({ top: to, behavior: smooth && !RM ? "smooth" : "auto" }); } catch (e) { list.scrollTop = to; }
+      }
+    }
+    function navSync() {
+      var t = cn.querySelector('.cn-t[data-id="' + lid.replace(/"/g, "") + '"]'); if (!t) return;
+      t.querySelectorAll(".cn-s").forEach(function (b, k) {
+        var cu = k === i; b.classList.toggle("cur", cu); b.classList.toggle("heard", !!(ls.heard && ls.heard[k]));
+        if (cu) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+      });
+      cn.classList.toggle("talking", playing && mode !== "timer");
+      navScroll(true);
+    }
+    function openNav() {
+      if (wideMQ.matches) { pf.navOff = 0; save(); navLayout(); later(function () { navScroll(false); }, 30); return; }
+      hideTip(); navOpen = true; navFrom = document.activeElement;
+      cnBg.hidden = false; cn.removeAttribute("inert");
+      requestAnimationFrame(function () { cn.classList.add("open"); cnBg.classList.add("on"); });
+      navLayout(); later(function () { navScroll(false); var c = cn.querySelector(".cn-s.cur"); if (c) try { c.focus({ preventScroll: true }); } catch (e) {} }, 60);
+    }
+    function closeNav() {
+      if (wideMQ.matches && !navOpen) { pf.navOff = 1; save(); navLayout(); return; }
+      if (!navOpen) return; navOpen = false;
+      cn.classList.remove("open"); cnBg.classList.remove("on");
+      later(function () { if (!navOpen) cnBg.hidden = true; }, 230);
+      navLayout();
+      if (navFrom && navFrom.focus) try { navFrom.focus({ preventScroll: true }); } catch (e) {}
+    }
+    bindNav(cn, { curId: lid, jump: function (k) { if (navOpen) closeNav(); jumpTo(k); }, check: function () { if (navOpen) closeNav(); toCheck(); }, close: closeNav });
+    cnBg.onclick = closeNav;
+    $("lsNavB").onclick = function () { if (navOpen || navPinned()) closeNav(); else openNav(); };
+    $("lsNow").onclick = openNav;
+    (function () {   // свайп влево по панели — закрыть
+      var x0 = null, y0 = 0;
+      listen(cn, "touchstart", function (e) { if (!navOpen) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+      listen(cn, "touchend", function (e) { if (x0 == null) return; var t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null; if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.4) closeNav(); }, { passive: true });
+    })();
+    var onMQ = function () { navLayout(); };
+    if (wideMQ.addEventListener) wideMQ.addEventListener("change", onMQ); else if (wideMQ.addListener) wideMQ.addListener(onMQ);
+    offs.push(function () {
+      if (wideMQ.removeEventListener) wideMQ.removeEventListener("change", onMQ); else if (wideMQ.removeListener) wideMQ.removeListener(onMQ);
+      document.body.classList.remove("cn-pin"); document.body.classList.remove("cn-wide");
+    });
+
+    // ---- полоска слайдов: наведение (ПК) / долгое нажатие (телефон) — подсказка; обычный тап — переход ----
+    var lpT = 0, lpShown = false, lpX = 0, lpY = 0, eatClick = false;
+    segEls.forEach(function (s, k) {
+      s.addEventListener("pointerenter", function (e) { if (e.pointerType === "mouse") showTip(k); });
+      s.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") hideTip(); });
+      s.addEventListener("pointerdown", function (e) {
+        if (e.pointerType === "mouse") return;
+        clearTimeout(lpT); lpShown = false; lpX = e.clientX; lpY = e.clientY;
+        lpT = setTimeout(function () { lpShown = true; showTip(k); try { if (navigator.vibrate) navigator.vibrate(12); } catch (er) {} }, 420);
+      });
+      s.addEventListener("pointermove", function (e) { if (e.pointerType !== "mouse" && !lpShown && Math.abs(e.clientX - lpX) + Math.abs(e.clientY - lpY) > 12) clearTimeout(lpT); });
+      s.addEventListener("pointerup", function (e) { if (e.pointerType === "mouse") return; clearTimeout(lpT); if (lpShown) { eatClick = true; hideTip(1600); } });
+      s.addEventListener("pointercancel", function () { clearTimeout(lpT); if (lpShown) hideTip(1600); });
+      s.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    });
+    offs.push(function () { clearTimeout(lpT); clearTimeout(tipT); });
+
+    // ---- громкость: ползунок, кнопка без звука ----
+    var volR = $("lsVolR");
+    volR.addEventListener("input", function () { setVol(+volR.value / 100, false); });
+    volR.addEventListener("change", function () { setVol(+volR.value / 100, true); });
+    volR.addEventListener("pointerup", function (e) { if (e.pointerType !== "keyboard") later(function () { volR.blur(); }, 0); });   // стрелки ← → снова листают слайды
+    $("lsMute").onclick = toggleMute;
+    // свернули вкладку / ушли со страницы — звук на паузу (сразу, без затухания: фоновые таймеры медленные)
+    listen(document, "visibilitychange", function () { if (document.hidden && (playing || quiet)) { stop(0); ui(); } });
+    listen(window, "pagehide", function () { if (playing || quiet) { stop(0); ui(); } });
+
+    // урок вписан в экран: картинка видна целиком всегда (ужимается), длинный текст прокручивается внутри облачка.
+    // Совсем низкий экран (< 330 px под урок) — обычная прокрутка страницы.
+    var lsEl = $("ls"), fitOn = false;
+    function pad() {
+      var dh = dock.offsetHeight;
+      lsEl.style.height = "";
+      var top = lsEl.getBoundingClientRect().top + (window.pageYOffset || 0), H = Math.floor(window.innerHeight - top - dh - 12);
+      fitOn = H >= 330;
+      lsEl.classList.toggle("fit", fitOn);
+      if (fitOn) {
+        lsEl.style.height = H + "px"; lsEl.style.setProperty("--lsH", H + "px");
+        app.style.paddingBottom = (dh + 12) + "px";
+        var lg = vis.querySelector(".ls-lgd");
+        lsEl.style.setProperty("--visH", Math.max(110, vis.clientHeight - 22 - (lg ? lg.offsetHeight + 4 : 0)) + "px");
+      } else app.style.paddingBottom = (dh + 14) + "px";
+    }
+    var fitT = 0;
+    listen(window, "resize", function () { clearTimeout(fitT); fitT = setTimeout(pad, 80); });
+    // легенда: подсвечиваем часть, которую рассказчица только что назвала (по месту названия в тексте)
+    var lgd = null;
+    function lgdFollow(p) {
+      if (!lgd) return;
+      var best = -1, bp = -1;
+      if (playing || ended) lgd.pos.forEach(function (x, n) { if (x >= 0 && x <= p + 0.02 && x > bp) { bp = x; best = n; } });
+      if (best === lgd.cur) return; lgd.cur = best;
+      lgd.chips.forEach(function (c, n) { c.classList.toggle("sel", n === best); });
+      vis.querySelectorAll(".labels .mk").forEach(function (m) { m.classList.toggle("on", best >= 0 && m.getAttribute("data-mk") === lgd.keys[best]); });
+    }
+    // облачко с длинным текстом само прокручивается вслед за голосом
+    function bubFollow(p) {
+      if (!fitOn || !playing) return;
+      var over = bub.scrollHeight - bub.clientHeight; if (over < 6) return;
+      bub.scrollTop = over * Math.max(0, Math.min(1, (p - 0.2) / 0.65));
+    }
     function setPose(p) { if (!fimg || p === poseNow) return; poseNow = p; var s = narrSrc(p); if (s && fimg.getAttribute("src") !== s) fimg.setAttribute("src", s); flash(fl, "ls-pop", 400); }
     function segFill(p) {
       p = Math.max(0, Math.min(1, p || 0));
-      segEls.forEach(function (s, k) { var f = s.firstChild; s.classList.toggle("on", k === i); s.classList.toggle("done", k < i || !!(ls.heard && ls.heard[k])); f.style.width = (k < i ? 100 : k === i ? p * 100 : 0) + "%"; });
+      // прослушанные — зелёные, текущий — заполняется по ходу звука, остальные — серые
+      segEls.forEach(function (s, k) { var f = s.firstChild, hd = !!(ls.heard && ls.heard[k]); s.classList.toggle("on", k === i); s.classList.toggle("done", hd); f.style.width = (k === i ? p * 100 : 0) + "%"; });
+      bubFollow(p); lgdFollow(p);
     }
     function draw() {
       var sl = S[i] || {}, sh = sl.show || null, caps = capList(sl), capT = caps.join(" · ");
@@ -789,6 +1082,21 @@
       vis.className = "ls-vis" + (sh && sh.stage ? " is-stage" : sh ? " is-pic" : " is-title");
       flash(vis.firstChild, "ls-in", 450);
       decorateShow(vis, sh);
+      // несколько меток на рисунке — легенда «1 Листовая пластинка · 2 Черешок …»; подсвечивается то, о чём сейчас говорят
+      lgd = null;
+      if (sh && sh.stage && !sh.part && vis.querySelector(".stage svg")) {
+        var lp = partsOf(sh.stage), lk = (sh.parts && sh.parts.length ? sh.parts : Object.keys(lp)).filter(function (k) { return lp[k]; });
+        if (lk.length > 1) {
+          vis.insertAdjacentHTML("beforeend", '<div class="ls-lgd">' + legendHTML(lp, lk, false) + "</div>");
+          var low = plain(sl.say).toLowerCase();
+          lgd = { keys: lk, cur: -2, chips: vis.querySelectorAll(".ls-lgd .lchip"), pos: lk.map(function (k) {
+            var w = String(lp[k].name).toLowerCase().replace(/\(.*?\)/g, " ").trim().split(/\s+/)[0] || "";
+            var stem = w.length > 5 ? w.slice(0, w.length - 2) : w, at = stem ? low.indexOf(stem) : -1;
+            return at < 0 ? -1 : at / Math.max(1, low.length);
+          }) };
+        }
+      }
+      vis.classList.toggle("has-lgd", !!lgd);
       var svg = vis.querySelector(".stage svg");
       if (svg && sh && sh.stage) svg.addEventListener("click", function (e) {   // можно потрогать любую часть — она подсветится и подпишется
         var el = e.target.closest("[data-part]"); if (!el) return;
@@ -804,8 +1112,10 @@
       setPose(narrPose(i, N, sh));
       $("lsFinal").hidden = i !== N - 1;
       $("lsPrev").disabled = i === 0; $("lsNext").disabled = i === N - 1;
-      segFill(0); ui(); pad();
-      later(function () { revealAbove(bub, dock); }, 60);   // облачко с текстом не должно прятаться под панелью
+      bub.scrollTop = 0;
+      segFill(0); nowUI(); ui(); navSync(); pad();
+      if (tipK >= 0) showTip(tipK);
+      later(function () { pad(); if (!fitOn) revealAbove(bub, dock); }, 60);   // без вписывания — облачко не должно прятаться под панелью   // облачко с текстом не должно прятаться под панелью
     }
     function markHeard() { if (!ls.heard || typeof ls.heard !== "object") ls.heard = {}; ls.heard[i] = 1; }
     function ui() {
@@ -821,12 +1131,15 @@
       var tb = $("lsTts"); if (tb) { tb.hidden = !miss; tb.setAttribute("aria-pressed", pf.tts ? "true" : "false"); }
       $("lsSubs").setAttribute("aria-pressed", pf.subs ? "true" : "false");
       $("lsAuto").setAttribute("aria-pressed", pf.auto ? "true" : "false");
+      cn.classList.toggle("talking", playing && mode !== "timer");
+      volUI();
     }
-    function stop() {
+    // остановить всё текущее: таймеры и ожидания старого слайда отменяются (токен gen), голос браузера — cancel, <audio> — затухание и пауза
+    function stop(ms) {
       gen++; clearTimeout(advT); clearInterval(tick); tick = 0;
-      try { au.pause(); } catch (e) {}
-      if (HAS_TTS && mode === "tts") { try { speechSynthesis.cancel(); } catch (e) {} }
+      if (HAS_TTS) { try { speechSynthesis.cancel(); } catch (e) {} }
       playing = false;
+      hush(null, ms);
     }
     function go(k, play) {
       stop(); i = Math.max(0, Math.min(N - 1, k)); mode = ""; ended = false;
@@ -838,16 +1151,17 @@
       stop(); started = true; ended = false; playing = true;
       var g = gen, sl = S[i] || {}, src = audioSrc(lid, i, sl);
       segFill(0);
-      if (!audioMissing(lid, src)) {
-        mode = "audio"; curSrc = src;
-        if (au.getAttribute("src") !== src) au.setAttribute("src", src); else { try { au.currentTime = 0; } catch (e) {} }
-        au.defaultPlaybackRate = au.playbackRate = pf.speed;
-        var p; try { p = au.play(); } catch (e) {}
-        if (p && p.catch) p.catch(function (e) {
-          if (g !== gen) return;
-          if (e && e.name === "NotAllowedError") { playing = false; started = false; $("lsStart").hidden = false; $("lsMain").hidden = true; ui(); pad(); }
-        });
-      } else fallback(g);
+      mode = audioMissing(lid, src) ? "" : "audio";
+      hush(function () {   // новый звук — только когда старый уже затих и стоит на паузе
+        if (g !== gen) return;
+        if (!audioMissing(lid, src)) {
+          mode = "audio"; curSrc = src;
+          if (au.getAttribute("src") !== src) au.setAttribute("src", src); else { try { au.currentTime = 0; } catch (e) {} }
+          au.defaultPlaybackRate = au.playbackRate = pf.speed;
+          playAu(g);
+        } else fallback(g);
+        ui();
+      });
       ui();
     }
     function fallback(g) {
@@ -869,21 +1183,21 @@
     function ttsNext(g) {
       if (g !== gen) return;
       if (ts.k >= ts.ch.length) return slideEnd(g);
-      var u = new SpeechSynthesisUtterance(ts.ch[ts.k]); u.lang = "ru-RU"; var v = pickVoice(); if (v) u.voice = v; u.rate = pf.speed; u.pitch = 1.08;
+      var u = new SpeechSynthesisUtterance(ts.ch[ts.k]); u.lang = "ru-RU"; var v = pickVoice(); if (v) u.voice = v; u.rate = pf.speed; u.pitch = 1.08; u.volume = vol();
       u.onend = function () { if (g !== gen) return; ts.k++; segFill(ts.k / ts.ch.length); ttsNext(g); };
       u.onerror = function (e) { if (g !== gen || (e && /interrupt|cancel/.test(e.error))) return; mode = "timer"; tm.el = 0; tm.dur = readMs(S[i] || {}); runTimer(g); ui(); };
       try { speechSynthesis.speak(u); } catch (e) { u.onerror({}); }
     }
     function slideEnd(g) {
       if (g != null && g !== gen) return;
-      playing = false; ended = true; markHeard(); segFill(1); ui();
+      playing = false; ended = true; markHeard(); segFill(1); ui(); navSync();
       if (i >= N - 1) { ls.done = 1; ls.at = 0; save(); setPose("happy"); flash($("lsFinal"), "popin", 500); }
       else { save(); if (pf.auto) advT = later(function () { go(i + 1, true); }, 600); }
     }
     function resume() {
       if (!started || ended || !mode) return speak();
       playing = true; var g = gen;
-      if (mode === "audio") { au.playbackRate = pf.speed; var p; try { p = au.play(); } catch (e) {} if (p && p.catch) p.catch(function () {}); }
+      if (mode === "audio") hush(function () { if (g !== gen || !playing) return; au.playbackRate = pf.speed; playAu(g); });
       else if (mode === "tts") ttsNext(g);
       else runTimer(g);
       ui();
@@ -909,7 +1223,7 @@
     $("lsRep").onclick = function () { if (!started) { $("lsStart").hidden = true; $("lsMain").hidden = false; } speak(); };
     $("lsPrev").onclick = function () { go(i - 1, started); };
     $("lsNext").onclick = function () { go(i + 1, started); };
-    segEls.forEach(function (s) { s.onclick = function () { if (!started) { $("lsStart").hidden = true; $("lsMain").hidden = false; started = true; } go(+s.dataset.k, true); }; });
+    segEls.forEach(function (s) { s.onclick = function () { if (eatClick) { eatClick = false; return; } jumpTo(+s.dataset.k); }; });
     $("lsSkip").onclick = toCheck;
     $("lsDone").onclick = function () { if (i === N - 1) { ls.done = 1; save(); } toCheck(); };
     $("lsRestart").onclick = function () { $("lsStart").hidden = true; $("lsMain").hidden = false; go(0, true); };
@@ -917,9 +1231,16 @@
     $("lsSubs").onclick = function () { pf.subs = pf.subs ? 0 : 1; save(); bub.classList.toggle("nosubs", !pf.subs); ui(); };
     $("lsAuto").onclick = function () { pf.auto = pf.auto ? 0 : 1; save(); if (!pf.auto) clearTimeout(advT); else if (ended && i < N - 1) advT = later(function () { go(i + 1, true); }, 600); ui(); };
     if ($("lsTts")) $("lsTts").onclick = function () { pf.tts = pf.tts ? 0 : 1; save(); if (playing || ended) speak(); else ui(); };
-    // клавиатура: пробел — пауза/play, ← → — слайды
+    // клавиатура: пробел — пауза/play, ← → — слайды, ↑ ↓ — громкость, M — без звука, Esc — закрыть список тем
     listen(document, "keydown", function (e) {
       if (e.altKey || e.ctrlKey || e.metaKey || (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))) return;
+      if (navOpen) { if (e.key === "Escape") { e.preventDefault(); closeNav(); } return; }
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault(); var d = e.key === "ArrowUp" ? 0.1 : -0.1;
+        if (pf.mute && d < 0) { pf.vol = Math.max(0, Math.round((pf.vol + d) * 20) / 20); save(); volUI(); } else setVol(pf.vol + d, true);
+        return;
+      }
+      if (e.code === "KeyM" || /^[mMьЬ]$/.test(e.key)) { e.preventDefault(); if (!e.repeat) toggleMute(); return; }
       if (e.key === " " || e.key === "Spacebar") { e.preventDefault(); if (!e.repeat) toggle(); }
       else if (e.key === "ArrowRight") { e.preventDefault(); if (!started) begin(i); else go(i + 1, true); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); if (started) go(i - 1, true); }
@@ -927,7 +1248,9 @@
     listen(document, "keyup", function (e) { if (e.key === " " || e.key === "Spacebar") e.preventDefault(); });   // пробел не «нажимает» кнопку в фокусе второй раз
 
     i = opt.start != null ? i : (resumeAt || 0);
+    volUI(); navLayout();
     draw();
+    later(function () { navScroll(false); }, 50);
     window.addEventListener("load", pad, { once: true });
     if (opt.autoplay) begin(i);
   }
@@ -936,18 +1259,11 @@
   // список всех уроков (кнопка «🎧 Уроки» на главной)
   function lessonsList() {
     cur = "~lessons";
-    var ids = LEVELS.filter(function (l) { return lessonOf(l.id); }).map(function (l) { return l.id; });
-    Object.keys(lessonsAll()).forEach(function (id) { if (ids.indexOf(id) < 0 && lessonOf(id)) ids.push(id); });
     var h = '<div class="topbar"><button class="back" id="back" type="button" aria-label="В меню">← Меню</button><div class="tb-title"><span class="tb-ico">🎧</span><span class="tb-name">Уроки ' + esc(narr().name ? "с " + narr().name.replace(/а$/, "ой") : "") + "</span></div></div>" +
-      '<p class="qsub center ls-listhint">Здесь все объяснения по темам. Слушай перед проверкой или когда нужно повторить.</p><div class="levels lslist">';
-    ids.forEach(function (id) {
-      var L = lessonOf(id), l = lvlById(id) || { id: id, title: L.title }, s = (P.lessons && P.lessons[id]) || {}, N = L.slides.length;
-      var stt = s.done ? '<span class="tick" title="Прослушан">✓</span>' : s.at ? '<span class="ls-at">' + (s.at + 1) + "/" + N + "</span>" : '<span class="ls-new">новый</span>';
-      h += '<button type="button" class="lvl' + (s.done ? " done" : "") + '" data-id="' + esc(id) + '" style="' + themeStyle(l) + '"><span class="ico">' + ico(l) + '</span><span class="ltxt"><b>' + esc(L.title || l.title) + "</b><small>🎧 " + N + " " + plural(N, "слайд", "слайда", "слайдов") + (s.done ? " · прослушан" : s.at ? " · остановился на " + (s.at + 1) : "") + '</small></span><span class="lright">' + stt + "</span></button>";
-    });
-    h += "</div>";
-    screen(h, "inlvl");
-    app.querySelectorAll(".lslist .lvl").forEach(function (b) { b.onclick = function () { want = "lesson"; goLevel(b.dataset.id); }; });
+      '<p class="qsub center ls-listhint">Оглавление курса: нажми на тему — откроются её подтемы. Нажми на подтему — ' + esc(narr().name || "рассказчик") + " расскажет.</p>";
+    h += navHTML(null, -1, true);
+    screen(h, "inlvl cnpage");
+    var nav = app.querySelector(".cn"); if (nav) bindNav(nav, {});
   }
 
   // ---------------- прохождение шагов ----------------
@@ -986,20 +1302,56 @@
       if (ok) {
         var why = ex && ex.why ? esc(ex.why) : "", body = why || info || "";
         var len = String(body).replace(/<[^>]*>/g, "").length;
-        // время на чтение пояснения: ~45 мс на символ, от 1.8 до 7 с; без пояснения — 1.2 с
-        var ms = len ? Math.max(1800, Math.min(7000, 1300 + len * 45)) : (explain ? 2200 : 1200);
+        // время на чтение пояснения: ~60 мс на символ, от 3 до 9 с; без пояснения — 1.5 с
+        // таймер ставится на паузу: кнопка ⏸, наведение мыши на панель, касание панели/экрана; «Дальше ▶» — переход. Автопереход можно выключить (запоминается)
+        var ms = len ? Math.max(3000, Math.min(9000, len * 60)) : (explain ? 2200 : 1500), pf = lpref();
+        if (pf.fbAuto == null) pf.fbAuto = 1;
         el.className = "sheet show good";
-        el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✔</span>' + (why ? "Верно!" : pick(PRAISE)) + '<span class="sh-skip">дальше ▶</span></div>' +
+        el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✔</span><span class="sh-ttl">' + (why ? "Верно!" : pick(PRAISE)) + "</span>" +
+          '<button class="sh-auto" id="shAuto" type="button" title="Автопереход к следующему вопросу после верного ответа"></button></div>' +
           (body ? '<div class="sh-info">' + body + "</div>" : "") +
-          '<div class="sh-timer"><i style="animation-duration:' + ms + 'ms"></i></div></div>';
-        later(go, ms);
+          '<div class="sh-ctl"><button class="sh-pp" id="shPP" type="button"></button>' +
+          '<div class="sh-timer" aria-hidden="true"><i style="animation-duration:' + ms + 'ms"></i></div>' +
+          '<button class="btn primary sh-next" id="shNext" type="button">Дальше ▶</button></div></div>';
+        var rem = ms, t0 = 0, tmr = 0, runs = false, hard = false, soft = false;
+        var pp = document.getElementById("shPP"), nb = document.getElementById("shNext"), ab = document.getElementById("shAuto");
+        var tb = function () { return el.querySelector(".sh-timer i"); };
+        var upd = function () {
+          el.classList.toggle("paused", !runs); el.classList.toggle("noauto", !pf.fbAuto);
+          // значок кнопки — только «ручная» пауза (наведение мыши лишь придерживает отсчёт)
+          pp.textContent = hard ? "▶" : "⏸"; pp.setAttribute("aria-label", hard ? "Продолжить отсчёт" : "Пауза — не листать дальше");
+          pp.hidden = !pf.fbAuto;
+          ab.textContent = "⏩ Авто: " + (pf.fbAuto ? "вкл" : "выкл"); ab.setAttribute("aria-pressed", pf.fbAuto ? "true" : "false");
+          var b2 = tb(); if (b2) b2.style.animationPlayState = runs ? "running" : "paused";
+        };
+        var startT = function () { if (!pf.fbAuto || fired || runs || hard || soft) return upd(); runs = true; t0 = Date.now(); clearTimeout(tmr); tmr = later(go, rem); upd(); };
+        var pauseT = function (isHard) { if (isHard) hard = true; else soft = true; if (runs) { runs = false; clearTimeout(tmr); rem = Math.max(400, rem - (Date.now() - t0)); } upd(); };
+        var resumeT = function (isHard) { if (isHard) hard = false; else soft = false; startT(); };
+        var restartBar = function () { var o = tb(); if (!o) return; var n = o.cloneNode(true); n.style.animationDuration = ms + "ms"; o.parentNode.replaceChild(n, o); rem = ms; };
+        pp.onclick = function (e) { e.stopPropagation(); if (!hard) pauseT(true); else resumeT(true); };
+        nb.onclick = function (e) { e.stopPropagation(); go(); };
+        ab.onclick = function (e) {
+          e.stopPropagation(); pf.fbAuto = pf.fbAuto ? 0 : 1; save();
+          if (pf.fbAuto) { hard = false; soft = false; restartBar(); startT(); } else { runs = false; clearTimeout(tmr); upd(); }
+        };
+        // мышь над панелью — отсчёт стоит, ушла — идёт дальше
+        el.onpointerenter = function (e) { if (e.pointerType === "mouse") pauseT(false); };
+        el.onpointerleave = function (e) { if (e.pointerType === "mouse") resumeT(false); };
+        // касание панели (не кнопки) — пауза; по свободному месту НЕ листаем
+        el.onpointerdown = function (e) { if (e.pointerType !== "mouse" && !(e.target.closest && e.target.closest("button"))) pauseT(true); };
+        el.onclick = function (e) { if (!(e.target.closest && e.target.closest("button"))) pauseT(true); };
+        // тап вне панели (по вопросу) — не жмёт варианты и тоже ставит на паузу
         later(function () {
           listen(document, "click", function (e) {
-            if (e.target.closest && e.target.closest("#back, .zoom")) return;
-            e.preventDefault(); e.stopPropagation(); go();
+            if (fired || (e.target.closest && e.target.closest("#back, .zoom, #sheet"))) return;
+            e.preventDefault(); e.stopPropagation(); pauseT(true);
           }, true);
         }, 60);
+        offs.push(function () { clearTimeout(tmr); el.onpointerenter = el.onpointerleave = el.onpointerdown = el.onclick = null; });
+        upd(); startT();
+        try { if (!pf.fbAuto) nb.focus({ preventScroll: true }); } catch (e) {}
         var b = app.querySelector("#body"); if (b) b.classList.add("win");
+        later(function () { revealAbove(app.querySelector(".ok, .hit-target, .slot.filled, #slot"), el); }, 80);
       } else {
         var lid = lessonFor(l, st), demo = ex && ex.demo, seekD = ex && (ex.seek || ex.demo);
         var lk = lid ? '<button class="linkbtn fb-lesson" id="fbLesson" type="button">🎧 Повторить это в уроке</button>' : "";
@@ -1367,7 +1719,8 @@
   // Публичный API — для расширения новыми режимами/типами шагов
   Engine = window.Engine = { _icoFail: icoFail, _guideFail: guideFail, guidePic: guidePic, ico: ico,
     steps: STEPS, screen: screen, topbar: topbar, result: result, home: home, open: open, toMenu: toMenu,
-    progress: function () { return P; }, save: save, lesson: lesson, lessons: lessonsList, check: function (id) { startCheck(lvlById(id)); }, pill: pill, esc: esc, shuffle: shuffle, confetti: confetti
+    progress: function () { return P; }, save: save, lesson: lesson, lessons: lessonsList, check: function (id) { startCheck(lvlById(id)); }, pill: pill, esc: esc, shuffle: shuffle, confetti: confetti,
+    volume: sndVol
   };
 
   if (G.title) document.title = G.title + (G.subject ? " — " + G.subject : "");
