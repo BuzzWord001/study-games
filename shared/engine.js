@@ -171,6 +171,12 @@
   // подпись листа: короткая, слова не рвём; длинные слова (≥12 букв) получают мягкий перенос (U+00AD) после гласной у середины
   function label(l) {
     var t = (G.labels && G.labels[l.id]) || shortTitle(l.title);
+    return shy(t);
+  }
+  // мягкий перенос (U+00AD) в длинных словах (≥12 букв) — после гласной у середины слова;
+  // нужен там, где браузер не умеет русские переносы (Chrome на Windows рвал «Тройчатосложны / й»)
+  function shy(t) {
+    t = String(t == null ? "" : t);
     if (t.indexOf("\u00ad") >= 0) return t;
     return t.replace(/[А-Яа-яЁёA-Za-z]{12,}/g, function (w) {
       if (w.indexOf("\u00ad") >= 0) return w;
@@ -219,8 +225,13 @@
     el.innerHTML = '<div class="sh-in" style="' + themeStyle(l) + '"><button type="button" class="sh-close" id="shClose" aria-label="Закрыть">✕</button>' +
       '<div class="sh-head"><span class="sh-big">' + ico(l) + "</span><span>" + esc(l.title) + "</span></div>" +
       '<div class="sh-info">' + esc(l.sub || "") + (isPlay(l) ? "<br>" + starsHTML(st, "mid") : "") + "</div>" +
-      '<button class="btn primary xl" id="playLvl" type="button">' + (st ? "Играть ещё раз ▶" : "Играть ▶") + "</button></div>";
-    document.getElementById("playLvl").onclick = function () { goLevel(l.id); };
+      (lessonOf(l.id) ? '<div class="row2 sh-two"><button class="btn ghost xl" id="lsnLvl" type="button"><span>🎧 Урок' + (lstate(l.id).done ? " ✓" : "") + "</span><small>" + (lstate(l.id).done ? "переслушать" : "объяснение") + "</small></button>" +
+        '<button class="btn primary xl" id="playLvl" type="button"><span>▶ Проверка</span><small>' + (st ? "ещё раз" : "игра") + "</small></button></div>"
+        : '<button class="btn primary xl" id="playLvl" type="button">' + (st ? "Играть ещё раз ▶" : "Играть ▶") + "</button>") +
+      (lessonOf(l.id) && l.explore && stage(l.explore) ? '<button class="linkbtn sh-explore" id="exLvl" type="button">🔍 Изучить схему самому</button>' : "") + "</div>";
+    document.getElementById("playLvl").onclick = function () { want = "check"; goLevel(l.id); };
+    var lb = document.getElementById("lsnLvl"); if (lb) lb.onclick = function () { want = "lesson"; goLevel(l.id); };
+    var eb = document.getElementById("exLvl"); if (eb) eb.onclick = function () { want = "explore"; goLevel(l.id); };
     document.getElementById("shClose").onclick = function () { peek = null; hideSheet(); };
   }
 
@@ -235,6 +246,7 @@
     any = any || !!P.cardsDone;
     var nx = nextToPlay(), pct = total ? got / total : 0, C = 2 * Math.PI * 30;
     var h = '<div class="homebar glass">' + (G.portal ? '<a class="tolobby" href="' + esc(G.portal) + '">← Все игры</a>' : "<span></span>") +
+      (hasLessons() ? '<button type="button" class="badge lsbadge" id="lsAll">🎧 Уроки</button>' : "") +
       '<span class="badge">⭐ ' + got + "/" + total + '</span><span class="badge xpb">⚡ ' + P.xp + " XP</span></div>";
     h += '<header class="hero glass">' +
       '<div class="hero-txt"><div class="kicker">' + esc(G.subject || "") + "</div><h1>" + esc(G.title || "") + "</h1>" +
@@ -245,6 +257,7 @@
     h += '<section class="treebox">' + treeHTML(nx) + "</section>";
     var hx = G.homeExtras || Engine.homeExtras; if (hx) h += hx(); // точка расширения: режимы (Блиц, Ошибки, СОЧ...)
     h += '<details class="lvlist glass" id="lvlist"><summary>📋 Все уровни списком</summary><div class="levels">';
+    if (hasLessons()) h += '<button type="button" class="lvl lslink" id="lsAll2" style="' + themeStyle({ id: "~", theme: ["#ff8fb8", "#c2408a", "#fff"] }) + '"><span class="ico">🎧</span><span class="ltxt"><b>Уроки</b><small>Все объяснения ' + esc(narr().name ? narr().name.replace(/а$/, "ы") : "") + " по темам — послушать или повторить</small></span></button>";
     LEVELS.forEach(function (l) {
       var st = P.stars[l.id] || 0, done = isDone(l) && !l.cheat;
       var right = isPlay(l) ? starsHTML(st) : (l.cards ? (P.cardsDone ? '<span class="tick">✓</span>' : "") : "");
@@ -263,6 +276,7 @@
     app.querySelectorAll(".lvl, .sign").forEach(function (b) { b.onclick = function () { goLevel(b.dataset.id); }; });
     app.querySelectorAll(".tnode").forEach(function (b) { b.onclick = function () { levelSheet(lvlById(b.dataset.id)); }; });
     var c = document.getElementById("cont"); if (c) c.onclick = function () { goLevel(nx.id); };
+    ["lsAll", "lsAll2"].forEach(function (id) { var b = document.getElementById(id); if (b) b.onclick = lessonsList; });
     var gb = document.getElementById("guideBtn");
     if (gb) gb.onclick = function () { var b = document.querySelector("#bubble span"); b.textContent = guideTip(nx, true); gb.innerHTML = guidePic("think"); flash(gb, "popin", 400); fitHome(); };
     document.getElementById("reset").onclick = function () { if (confirm("Сбросить все звёзды и XP?")) { P = { stars: {}, xp: 0 }; save(); home(); } };
@@ -320,11 +334,28 @@
   }
 
   // ---------------- открыть уровень ----------------
+  // want: "lesson" | "check" | "explore" — с чего открыть уровень (ставится перед goLevel; по умолчанию — урок при первом входе)
+  var want = null;
   function open(id) {
     var l = lvlById(id); if (!l) return home();
     cur = id;
+    var w = want; want = null;
     if (l.cheat) return cheat(l);
     if (l.cards) return cards(l);
+    if (w === "explore" && l.explore && stage(l.explore)) return explore(l, function () { startCheck(l); }, lessonOf(l.id) ? function () { lesson(l.id, { autoplay: true }); } : null);
+    if (lessonOf(l.id) && (w === "lesson" || (w !== "check" && !lstate(l.id).seen))) return lesson(l.id, {});
+    startCheck(l, !lessonOf(l.id) && w !== "check");
+  }
+  // проверка знаний (шаги уровня). withExplore — показать «Изучи схему» перед первым прохождением (если у уровня нет урока)
+  function startCheck(l, withExplore) {
+    if (!l) return home();
+    cur = l.id;
+    var steps = buildSteps(l);
+    if (!steps.length) return home();
+    if (withExplore && l.explore && stage(l.explore) && !exploredBefore(l)) explore(l, function () { run(l, steps); });
+    else run(l, steps);
+  }
+  function buildSteps(l) {
     var steps;
     if (l.boss) {
       var pool = G.bank || [], n = l.count || 20, nm = l.matchCount != null ? l.matchCount : 2;
@@ -333,10 +364,7 @@
     } else {
       steps = trim(l, (typeof l.steps === "function" ? l.steps() : l.steps) || []);
     }
-    steps = steps.filter(Boolean).map(prep);
-    if (!steps.length) return home();
-    if (l.explore && stage(l.explore) && !exploredBefore(l)) explore(l, function () { run(l, steps); });
-    else run(l, steps);
+    return (steps || []).filter(Boolean).map(prep);
   }
   // уровень, использующий ту же схему, что и один из предыдущих уровней, — без экрана «Изучи»
   function exploredBefore(l) {
@@ -408,23 +436,103 @@
       };
     });
   }
+  // ---------- подписи на рисунках ----------
+  // Много подписей → нумерованные метки ПРЯМО НА частях (pt) + легенда с теми же номерами (как в учебнике).
+  // Одна подпись (ответ в «найди») → метка на части + табличка с названием и линия-выноска к ней.
+  var SVGNS = "http://www.w3.org/2000/svg";
+  function ptOf(p) { return p.pt || p.at; }
   function labels(svg, parts, keys) {
-    var g = svg.querySelector(".labels"), s = ""; if (!g) return;
-    keys.forEach(function (k) { var p = parts[k]; if (p && p.at) s += '<text class="svglabel" x="' + p.at[0] + '" y="' + p.at[1] + '" text-anchor="middle">' + esc(p.name) + "</text>"; });
-    g.innerHTML = s;
+    var g = svg.querySelector(".labels"); if (!g) return;
+    g.innerHTML = "";
+    var vb = svg.viewBox && svg.viewBox.baseVal, unit = vb && vb.width ? vb.width / 640 : 1;   // размер меток — от размера рисунка
+    var R = Math.max(10, 12 * unit), FS = Math.round(R * 1.2), TFS = Math.max(17, Math.round(17 * unit));
+    if (keys.length === 1) {
+      var k = keys[0], p = parts[k]; if (!p) return;
+      var pt = ptOf(p), at = p.at || pt, s = "";
+      var lx = at[0], ly = at[1];
+      if (Math.abs(lx - pt[0]) < 2 && Math.abs(ly - pt[1]) < 2) ly = pt[1] - R * 3;   // подпись не должна лечь на саму точку
+      s += '<line class="lead" x1="' + lx + '" y1="' + ly + '" x2="' + pt[0] + '" y2="' + pt[1] + '"/>';
+      s += '<circle class="mk-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + R * 0.55 + '"/>';
+      s += '<g class="tag"><rect rx="' + R * 0.7 + '"/><text x="' + lx + '" y="' + ly + '" text-anchor="middle" dominant-baseline="central" style="font-size:' + TFS + 'px">' + esc(p.name) + "</text></g>";
+      g.innerHTML = s;
+      var t = g.querySelector(".tag text"), rc = g.querySelector(".tag rect");
+      fitInside(svg, t);
+      var b; try { b = t.getBBox(); } catch (e) { b = null; }
+      if (b) { var pad = R * 0.45; rc.setAttribute("x", b.x - pad); rc.setAttribute("y", b.y - pad * 0.6); rc.setAttribute("width", b.width + pad * 2); rc.setAttribute("height", b.height + pad * 1.2);
+        g.querySelector(".lead").setAttribute("x1", b.x + b.width / 2); g.querySelector(".lead").setAttribute("y1", b.y + b.height / 2); }
+      return;
+    }
+    var s2 = "";
+    keys.forEach(function (k, i) {
+      var p = parts[k]; if (!p) return; var pt = ptOf(p); if (!pt) return;
+      s2 += '<g class="mk" data-mk="' + esc(k) + '"><circle cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + R + '"/><text x="' + pt[0] + '" y="' + pt[1] + '" text-anchor="middle" dominant-baseline="central" style="font-size:' + FS + 'px">' + (i + 1) + "</text></g>";
+    });
+    g.innerHTML = s2;
   }
+  function fitInside(svg, t) {   // табличку у края рисунка сдвигаем внутрь viewBox
+    var vb = svg.viewBox && svg.viewBox.baseVal; if (!vb || !vb.width) return;
+    var b; try { b = t.getBBox(); } catch (e) { return; }
+    if (!b || !b.width) return;
+    var dx = 0, dy = 0, lo = vb.x + 8, hi = vb.x + vb.width - 8;
+    if (b.x < lo) dx = lo - b.x; else if (b.x + b.width > hi) dx = hi - b.x - b.width;
+    if (b.y < vb.y + 6) dy = vb.y + 6 - b.y; else if (b.y + b.height > vb.y + vb.height - 6) dy = vb.y + vb.height - 6 - b.y - b.height;
+    if (dx) t.setAttribute("x", R1(+t.getAttribute("x") + dx));
+    if (dy) t.setAttribute("y", R1(+t.getAttribute("y") + dy));
+  }
+  function legendHTML(parts, keys, interactive) {
+    return '<div class="legend numbered">' + keys.map(function (k, i) {
+      return (interactive ? '<button type="button" class="lchip" data-k="' + esc(k) + '">' : '<span class="lchip static">') +
+        '<i class="num">' + (i + 1) + "</i>" + esc(parts[k].name) + (interactive ? "</button>" : "</span>");
+    }).join("") + "</div>";
+  }
+  // ---------- подсветка выбранной части ----------
+  // Всё остальное приглушается, выбранная часть «вынимается» поверх с яркой обводкой — сразу видно, что выделено.
+  function focusPart(svg, k, kind) {
+    unfocus(svg);
+    var el = typeof k === "string" ? partEl(svg, k) : k; if (!el) return;
+    var vb = svg.viewBox.baseVal, ov = document.createElementNS(SVGNS, "g");
+    ov.setAttribute("class", "focus-ov " + (kind || "sel"));
+    var col = kind === "bad" ? "#ff3b30" : kind === "ok" ? "#16c25a" : "#ffb000";
+    ov.innerHTML = '<defs><filter id="fx-' + (kind || "sel") + '" x="-30%" y="-30%" width="160%" height="160%">' +
+      '<feMorphology in="SourceAlpha" operator="dilate" radius="3.2" result="d"/><feFlood flood-color="' + col + '"/><feComposite in2="d" operator="in" result="o"/>' +
+      '<feMorphology in="SourceAlpha" operator="dilate" radius="1.2" result="d2"/><feFlood flood-color="#ffffff"/><feComposite in2="d2" operator="in" result="w"/>' +
+      '<feGaussianBlur in="o" stdDeviation="3" result="gl"/><feMerge><feMergeNode in="gl"/><feMergeNode in="o"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+      '<rect class="dim" x="' + vb.x + '" y="' + vb.y + '" width="' + vb.width + '" height="' + vb.height + '"/>';
+    var wrap = document.createElementNS(SVGNS, "g");
+    var par = el.parentNode, m = null;
+    try { var a = svg.getScreenCTM(), b = par.getScreenCTM(); if (a && b) m = a.inverse().multiply(b); } catch (e) {}
+    if (m) wrap.setAttribute("transform", "matrix(" + [m.a, m.b, m.c, m.d, m.e, m.f].map(R1).join(",") + ")");
+    var c = el.cloneNode(true);
+    c.removeAttribute("data-part"); c.querySelectorAll("[data-part]").forEach(function (n) { n.removeAttribute("data-part"); });
+    // невидимые зоны нажатия не обводим
+    [c].concat([].slice.call(c.querySelectorAll("*"))).forEach(function (n) {
+      var f = (n.getAttribute("fill") || "").toLowerCase(), st = (n.getAttribute("stroke") || "").toLowerCase();
+      if ((f === "transparent" || f === "none") && (st === "transparent" || st === "" || st === "none") && n.tagName !== "g") n.parentNode && n !== c && n.parentNode.removeChild(n);
+      else if (st === "transparent") n.setAttribute("stroke", "none");
+    });
+    wrap.appendChild(c); wrap.setAttribute("filter", "url(#fx-" + (kind || "sel") + ")");
+    var inner = document.createElementNS(SVGNS, "g"); inner.setAttribute("class", "focus-part"); inner.appendChild(wrap);
+    ov.appendChild(inner);
+    var lab = svg.querySelector(".labels");
+    svg.insertBefore(ov, lab || null);                  // метки/подписи остаются поверх
+    svg.querySelectorAll(".mk").forEach(function (n) { n.classList.toggle("on", n.getAttribute("data-mk") === (typeof k === "string" ? k : el.getAttribute("data-part"))); });
+  }
+  function unfocus(svg) { svg.querySelectorAll(".focus-ov").forEach(function (n) { n.remove(); }); svg.querySelectorAll(".mk.on").forEach(function (n) { n.classList.remove("on"); }); }
   function flash(el, cls, ms) { if (!el) return; el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); setTimeout(function () { el.classList.remove(cls); }, ms || 900); }
   function partEl(svg, k) { return svg.querySelector('[data-part="' + k + '"]'); }
+  function firstSentence(t) { t = String(t || ""); var m = t.match(/^[\s\S]*?[.!?](?=\s|$)/); return m ? m[0] : t; }
+  function wrongWhy(st, key) { return st && st.wrong && key != null && Object.prototype.hasOwnProperty.call(st.wrong, key) ? st.wrong[key] : ""; }
 
   // ---------------- экран «Изучи схему» ----------------
-  function explore(l, next) {
+  function explore(l, next, back) {
     var key = l.explore, parts = partsOf(key), keys = Object.keys(parts);
     var h = topbar(l) +
-      '<div class="qcard intro"><div class="qkind">👀 Изучи схему</div><div class="prompt sm">Подписи уже на рисунке. Нажми на часть или на название — расскажу, что она делает.</div></div>' +
+      '<div class="qcard intro"><div class="qkind">👀 Изучи схему</div><div class="prompt sm">Номера на рисунке — это части листа из списка ниже. Нажми на часть или на название — она подсветится, и я расскажу, что она делает.</div></div>' +
       stageHTML(key) +
       '<div class="infocard" id="info"><span class="muted">👆 Нажми на любую часть рисунка</span></div>' +
-      '<div class="legend">' + keys.map(function (k) { return '<button type="button" class="lchip" data-k="' + esc(k) + '">' + esc(parts[k].name) + "</button>"; }).join("") + "</div>" +
-      '<div class="actions sticky"><button class="btn primary xl" id="go" type="button" style="' + themeStyle(l) + '">Начать ▶</button></div>';
+      legendHTML(parts, keys, true) +
+      '<div class="actions sticky"><button class="btn primary xl" id="go" type="button" style="' + themeStyle(l) + '">' + (back ? "Начать проверку ▶" : "Начать ▶") + "</button>" +
+      (back ? '<button class="btn ghost" id="exBack" type="button">🎧 Вернуться к уроку</button>' : "") + "</div>";
     screen(h, "inlvl");
     bindZoom(app);
     var svg = app.querySelector(".stage svg"), info = document.getElementById("info");
@@ -432,7 +540,7 @@
     function show(k, el) {
       var p = parts[k]; if (!p) return;
       el = el || partEl(svg, k);
-      flash(el, "glow", 1400);
+      focusPart(svg, k);
       info.innerHTML = "<b>" + esc(p.name) + "</b><span>" + esc(p.fn) + "</span>";
       info.classList.remove("pop"); void info.offsetWidth; info.classList.add("pop");
       app.querySelectorAll(".lchip").forEach(function (c) { c.classList.toggle("sel", c.dataset.k === k); });
@@ -442,41 +550,447 @@
       c.onclick = function () { show(c.dataset.k); var r = svg.getBoundingClientRect(); if (r.top < 0) window.scrollBy({ top: r.top - 70, behavior: RM ? "auto" : "smooth" }); };
     });
     document.getElementById("go").onclick = next;
+    if (back) document.getElementById("exBack").onclick = back;
+  }
+
+  // ================= УРОКИ: рассказчица объясняет тему перед проверкой =================
+  // Данные: window.LESSONS (или GAME.lessons) = { levelId: { title, slides: [{ say, cap, show, audio? }] } }
+  //   show: { stage, part } | { stage, parts:[…] } | { icon, name? } | { icons:[…] } | { eq: true } | { img } | null
+  //   cap: "ключевой термин" или ["термин", …] — выделяется в субтитрах
+  // Аудио: GAME.audioBase ("audio/") + levelId + "_" + 01.. + ".mp3"; нет файла → текст + автопереход по таймеру (или голос браузера)
+  var SPEEDS = [0.75, 1, 1.25];
+  var HAS_TTS = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  var audioBad = {}, audioStat = {};
+  function hasLessons() { var L = lessonsAll(); for (var k in L) if (lessonOf(k)) return true; return false; }
+  function lessonsAll() { return G.lessons || window.LESSONS || {}; }
+  function lessonOf(id) { var L = lessonsAll()[id]; return L && L.slides && L.slides.length ? L : null; }
+  function lstate(id) {
+    if (!P.lessons || typeof P.lessons !== "object") P.lessons = {};
+    var s = P.lessons[id]; if (!s || typeof s !== "object") s = P.lessons[id] = { at: 0 };
+    return s;
+  }
+  function lpref() {
+    var d = { speed: 1, subs: 1, auto: 1, tts: 0 };
+    if (!P.lp || typeof P.lp !== "object") P.lp = {};
+    for (var k in d) if (P.lp[k] == null) P.lp[k] = d[k];
+    return P.lp;
+  }
+  // урок, к которому относится шаг проверки: урок уровня, иначе — урок темы вопроса (у босса вопросы с tag)
+  // (GAME.tagLessons = { tag: levelId } — если теги вопросов не совпадают с id уровней; иначе урок подберётся по смыслу — "?")
+  function lessonFor(l, st) {
+    if (lessonOf(l.id)) return l.id;
+    var t = st && st.tag, m = G.tagLessons && t && G.tagLessons[t];
+    if (m && lessonOf(m)) return m;
+    if (t && lessonOf(t)) return t;
+    return hasLessons() ? "?" : null;
+  }
+  function audioSrc(id, n, sl) {
+    if (sl && sl.audio) return sl.audio;
+    var b = G.audioBase != null ? G.audioBase : "audio/";
+    if (typeof b === "function") return b(id, n + 1);
+    return b + id + "_" + (n < 9 ? "0" : "") + (n + 1) + ".mp3";
+  }
+  function astat(id) { return audioStat[id] || (audioStat[id] = { ok: 0, fail: 0 }); }
+  function audioMissing(id, src) { var a = astat(id); return !!audioBad[src] || (a.fail >= 2 && !a.ok); }
+  function plain(t) { return String(t == null ? "" : t).replace(/<[^>]*>/g, ""); }
+  function capList(sl) { var c = sl && sl.cap; if (!c) return []; return (Array.isArray(c) ? c : [c]).filter(Boolean).map(String); }
+  // выделяем ключевые термины в тексте (с учётом падежей: «черешок» найдёт «черешка»)
+  function markTerms(text, terms) {
+    text = plain(text); var low = text.toLowerCase(), rs = [];
+    terms.forEach(function (t) {
+      t = String(t).trim().toLowerCase(); if (!t || t.length > 40) return;
+      var p = low.indexOf(t), n = t.length;
+      if (p < 0 && n > 5) { n = n - 2; p = low.indexOf(t.slice(0, n)); }
+      if (p < 0) return;
+      var e = p + n; while (e < text.length && /[а-яёa-z]/i.test(text[e])) e++;
+      rs.push([p, e]);
+    });
+    rs.sort(function (a, b) { return a[0] - b[0]; });
+    var out = "", at = 0;
+    rs.forEach(function (r) { if (r[0] < at) return; out += esc(text.slice(at, r[0])) + "<mark>" + esc(text.slice(r[0], r[1])) + "</mark>"; at = r[1]; });
+    return out + esc(text.slice(at));
+  }
+  // картинка-иконка: GAME.art.icon(key, name) → SVG; иначе art.item({icon}); путь к файлу → <img>; иначе — эмодзи/текст
+  function iconHTML(key, name) {
+    key = String(key || "");
+    if (/\.(webp|png|jpe?g|svg|gif)$/i.test(key)) return '<img src="' + esc(key) + '" alt="' + esc(name || "") + '">';
+    var s = "";
+    try { if (typeof ART.icon === "function") s = ART.icon(key, name || ""); else if (typeof ART.item === "function") s = ART.item({ icon: key, name: name || "" }); } catch (e) { s = ""; }
+    return s || '<span class="emo">' + esc(key) + "</span>";
+  }
+  function iconItem(x) {
+    var it = Array.isArray(x) ? { icon: x[0], name: x[1] } : x && typeof x === "object" ? { icon: x.icon, name: x.name } : { icon: x, name: "" };
+    if (!it.name && ART.iconNames) it.name = ART.iconNames[it.icon] || "";   // подписи иконок по умолчанию: GAME.art.iconNames
+    return it;
+  }
+  function eqHTML(E) {
+    E = E && E !== true ? E : (G.eq || {});
+    var side = function (a) { return '<div class="eqside">' + (a || []).map(function (c) { return '<span class="slot filled">' + esc(c) + "</span>"; }).join('<span class="plus">+</span>') + "</div>"; };
+    return '<div class="eq ls-eqv">' + side(E.left) + '<div class="arrow"><small>' + esc(E.above || "") + "</small><span>⟶</span><small>" + esc(E.below || "") + "</small></div>" + side(E.right) + "</div>";
+  }
+  // наглядность к слайду / к пояснению
+  function showHTML(sh, l, small, title) {
+    if (sh && sh.stage && stage(sh.stage)) return stageHTML(sh.stage);
+    if (sh && sh.icons && sh.icons.length) return '<div class="ls-icons n' + Math.min(sh.icons.length, 6) + '">' + sh.icons.map(function (x) {
+      var it = iconItem(x); return '<figure class="ls-ic"><div class="ls-icpic">' + iconHTML(it.icon, it.name) + "</div>" + (it.name ? "<figcaption>" + shy(esc(it.name)) + "</figcaption>" : "") + "</figure>";
+    }).join("") + "</div>";
+    if (sh && sh.icon) { var it1 = iconItem(sh); return '<figure class="ls-ic one"><div class="ls-icpic">' + iconHTML(it1.icon, it1.name) + "</div>" + (it1.name ? "<figcaption>" + shy(esc(it1.name)) + "</figcaption>" : "") + "</figure>"; }
+    if (sh && sh.eq) return eqHTML(sh.eq);
+    if (sh && sh.img) return '<img class="ls-img" src="' + esc(sh.img) + '" alt="">';
+    if (small) return "";
+    return '<div class="ls-title"><span class="ls-tico">' + (l ? ico(l) : "📘") + "</span>" + (title ? '<div class="ls-ttext">' + esc(title) + "</div>" : "") + "</div>";
+  }
+  // подсветка части на рисунке: всё приглушено, часть обведена + табличка с названием
+  function decorateShow(box, sh, tagOn) {
+    if (!box || !sh || !sh.stage) return;
+    var svg = box.querySelector(".stage svg"), parts = partsOf(sh.stage); if (!svg) return;
+    if (sh.part) { if (parts[sh.part]) { focusPart(svg, sh.part, "sel"); if (tagOn !== false) labels(svg, parts, [sh.part]); } }
+    else if (sh.parts && sh.parts.length) labels(svg, parts, sh.parts.filter(function (k) { return parts[k]; }));
+    else labels(svg, parts, Object.keys(parts));
+  }
+  function demoHTML(d) {
+    var nm = d.stage && d.part && partsOf(d.stage)[d.part] ? partsOf(d.stage)[d.part].name : d.icon ? "" : (d.name || "");
+    return '<figure class="fb-demo">' + showHTML(d, null, true) + (nm ? '<figcaption>👆 ' + esc(nm) + "</figcaption>" : "") + "</figure>";
+  }
+  function decorateDemo(box, d) { if (box && d && d.stage) { var svg = box.querySelector(".stage svg"); if (svg && d.part) focusPart(svg, d.part, "ok"); } }
+
+  // слайд урока, где объясняется то же, что спрошено: совпадение части/иконки, затем ключевые слова
+  var STOP = /^(как|какой|какая|какое|какие|который|которые|почему|через|много|больше|всего|этого|когда|нужно|можно|растени|листа|листе|листу|листом|листья|листьев|лист|это|этот|эта|только|тоже|также|потому)/;
+  function findSlide(L, demo, texts) {
+    if (!L) return 0;
+    var words = [];
+    (texts || []).forEach(function (t) {
+      if (!t || !t[0]) return;
+      (plain(t[0]).toLowerCase().match(/[а-яёa-z0-9₂₆]{4,}/g) || []).forEach(function (w) {
+        if (STOP.test(w) && w.length < 9) return;
+        words.push([w.length > 6 ? w.slice(0, w.length - 2) : w.length > 4 ? w.slice(0, w.length - 1) : w, t[1]]);
+      });
+    });
+    var best = 0, bs = 0;
+    L.slides.forEach(function (sl, k) {
+      var sh = sl.show || {}, sc = 0;
+      if (demo) {
+        if (demo.part && sh.part === demo.part) sc += 20 + (sh.stage === demo.stage ? 2 : 0);
+        if (demo.part && sh.parts && sh.parts.indexOf(demo.part) >= 0) sc += 6;
+        if (demo.icon && (sh.icon === demo.icon || (sh.icons || []).some(function (x) { return iconItem(x).icon === demo.icon; }))) sc += 20;
+        if (demo.stage && sh.stage === demo.stage) sc += 1;
+      }
+      var hay = (plain(sl.say) + " " + capList(sl).join(" ")).toLowerCase(), seen = {};
+      words.forEach(function (w) { if (!seen[w[0]] && hay.indexOf(w[0]) >= 0) { seen[w[0]] = 1; sc += w[1]; } });
+      if (sc > bs) { bs = sc; best = k; }
+    });
+    findSlide.score = bs;
+    return bs >= 2 ? best : 0;
+  }
+  // лучший урок и слайд среди всех уроков (для вопросов босса без своего урока)
+  function findAnywhere(demo, texts) {
+    var A = lessonsAll(), bid = null, bk = 0, bs = -1;
+    for (var id in A) { if (!lessonOf(id)) continue; var k = findSlide(A[id], demo, texts); if (findSlide.score > bs) { bs = findSlide.score; bid = id; bk = k; } }
+    return [bid, bk];
+  }
+
+  // рассказчица: GAME.narrator = { name, poses: { wave, talk, point, happy } }
+  function narr() { return G.narrator || {}; }
+  function narrPose(k, N, sh) {
+    if (k === 0) return "wave";
+    if (k === N - 1) return "happy";
+    if (sh && (sh.part || sh.icon || sh.icons || sh.parts)) return "point";
+    return "talk";
+  }
+  function narrSrc(pose) { var n = narr(), ps = n.poses || {}; return ps[pose] || ps.talk || n.img || ""; }
+  var ruVoice = null;
+  function pickVoice() {
+    if (!HAS_TTS) return null;
+    if (ruVoice) return ruVoice;
+    var vs = (speechSynthesis.getVoices() || []).filter(function (v) { return /^ru/i.test(v.lang); });
+    var fem = /(irina|svetlana|milena|dariya|daria|ekaterina|elena|alena|alyona|anna|female|жен|ирина|светлана|милена|дарья|екатерина|алёна|алена|elizaveta|tatyana|natalia|polina|google русский)/i;
+    ruVoice = vs.filter(function (v) { return fem.test(v.name); })[0] || vs[0] || null;
+    return ruVoice;
+  }
+  if (HAS_TTS) { try { speechSynthesis.addEventListener("voiceschanged", function () { ruVoice = null; }); } catch (e) {} }
+  function chunks(t) { // Chrome обрывает длинные фразы — читаем по предложениям
+    var out = []; (plain(t).match(/[^.!?…]+[.!?…]*\s*/g) || []).forEach(function (s) { s = s.trim(); if (s) out.push(s); });
+    return out.length ? out : [plain(t)];
+  }
+  var IC = {
+    play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5.5 8.5 12l7 6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 5.5 7 6.5-7 6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.1-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M6.5 2.8v4.6h4.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+
+  // opt: { start: номер слайда, autoplay: сразу говорить (вызывать из обработчика нажатия), back: функция «вернуться к вопросу» }
+  function lesson(lid, opt) {
+    opt = opt || {};
+    var L = lessonOf(lid), l = lvlById(lid);
+    if (!L) { if (opt.back) opt.back(); else startCheck(l); return; }
+    if (!l) l = { id: lid, title: L.title || "" };
+    var S = L.slides, N = S.length, ls = lstate(lid), pf = lpref(), nr = narr(), back = opt.back || null;
+    var resumeAt = opt.start == null && !ls.done && ls.at > 0 && ls.at < N ? ls.at : 0;
+    var i = opt.start != null ? Math.max(0, Math.min(N - 1, opt.start | 0)) : 0;
+    ls.seen = 1; save();
+    var canExplore = !back && l.explore && stage(l.explore);
+    var au = new Audio(); au.preload = "auto";
+    var pre = null, gen = 0, playing = false, started = false, ended = false, mode = "", curSrc = "", advT = 0, tick = 0, poseNow = "";
+    var tm = { el: 0, dur: 1, last: 0 }, ts = { ch: [], k: 0 };
+    // заранее грузим позы рассказчицы
+    ["wave", "talk", "point", "happy"].forEach(function (p) { var s = narrSrc(p); if (s) { var im = new Image(); im.src = s; } });
+
+    var segs = "";
+    for (var k = 0; k < N; k++) segs += '<button type="button" class="ls-seg" data-k="' + k + '" aria-label="Слайд ' + (k + 1) + '"><i></i></button>';
+    var startHTML = resumeAt
+      ? '<button class="btn primary xl" id="lsGo" type="button"><span>▶ Продолжить урок</span><small>с места, где остановился: слайд ' + (resumeAt + 1) + " из " + N + '</small></button><button class="btn ghost" id="lsFrom0" type="button">↺ Слушать с начала</button>'
+      : '<button class="btn primary xl" id="lsGo" type="button"><span>▶ Слушать урок</span><small>' + N + " " + plural(N, "слайд", "слайда", "слайдов") + " · можно ставить на паузу и переслушивать</small></button>";
+    var h = '<div class="topbar ls-top" style="' + themeStyle(l) + '"><button class="back" id="back" type="button" aria-label="В меню">← Меню</button>' +
+      '<div class="tb-title"><span class="tb-ico">🎧</span><span class="tb-name">' + esc(L.title || l.title) + "</span></div>" +
+      '<button class="ls-skip' + (back ? " is-back" : "") + '" id="lsSkip" type="button">' + (back ? "↩ К вопросу" : "К проверке ⏭") + "</button></div>" +
+      '<div class="ls" id="ls" style="' + themeStyle(l) + '">' +
+      '<section class="ls-vis" id="lsVis"></section>' +
+      '<div class="ls-flora" id="lsFlora" aria-hidden="true">' + (narrSrc("wave") ? '<img id="lsFimg" src="' + esc(narrSrc(i === 0 ? "wave" : "talk")) + '" alt="" onerror="this.style.visibility=\'hidden\'">' : guidePic("happy")) + "</div>" +
+      '<section class="ls-bub' + (pf.subs ? "" : " nosubs") + '" id="lsBub" aria-live="polite">' +
+      '<div class="ls-who"><b>' + esc(nr.name || "Рассказчик") + '</b><span class="ls-eqz" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="ls-mode" id="lsMode"></span><span class="ls-num" id="lsNum"></span></div>' +
+      '<div class="ls-cap" id="lsCap"></div><div class="ls-say" id="lsSay"></div><div class="ls-off">Субтитры выключены — слушай 🎧</div></section></div>' +
+      '<div class="ls-dock" id="lsDock" style="' + themeStyle(l) + '"><div class="ls-dock-in">' +
+      '<div class="ls-segs" id="lsSegs">' + segs + "</div>" +
+      '<div class="ls-start" id="lsStart">' + startHTML + "</div>" +
+      '<div class="ls-final" id="lsFinal" hidden>' + (back ? '<button class="btn primary xl" id="lsDone" type="button">↩ Понятно, вернуться к вопросу</button>'
+        : '<button class="btn primary xl" id="lsDone" type="button"><span>Всё понятно? Начинаем проверку ▶</span></button>') +
+      '<button class="btn ghost" id="lsRestart" type="button">↺ Послушать урок сначала</button></div>' +
+      '<div class="ls-main" id="lsMain" hidden>' +
+      '<button class="lc" id="lsPrev" type="button" aria-label="Предыдущий слайд">' + IC.prev + "<small>Назад</small></button>" +
+      '<button class="lc" id="lsRep" type="button" aria-label="Ещё раз — переслушать слайд">' + IC.again + "<small>Ещё раз</small></button>" +
+      '<button class="lc big" id="lsPlay" type="button" aria-label="Пауза">' + IC.pause + "</button>" +
+      '<button class="lc" id="lsNext" type="button" aria-label="Следующий слайд">' + IC.next + "<small>Дальше</small></button></div>" +
+      '<div class="ls-opts">' +
+      '<button class="lo" id="lsSpeed" type="button" aria-label="Скорость речи"></button>' +
+      '<button class="lo" id="lsSubs" type="button" aria-pressed="' + (pf.subs ? "true" : "false") + '">💬 Текст</button>' +
+      '<button class="lo" id="lsAuto" type="button" aria-pressed="' + (pf.auto ? "true" : "false") + '">⏩ Авто</button>' +
+      (HAS_TTS ? '<button class="lo" id="lsTts" type="button" hidden title="Озвучки нет — пусть читает голос браузера" aria-pressed="' + (pf.tts ? "true" : "false") + '">🗣 Голос</button>' : "") +
+
+      "</div></div></div>";
+    screen(h, "lesson");
+    var $ = function (id) { return document.getElementById(id); };
+    var vis = $("lsVis"), bub = $("lsBub"), dock = $("lsDock"), fl = $("lsFlora"), fimg = $("lsFimg");
+    var segEls = dock.querySelectorAll(".ls-seg");
+    offs.push(function () { gen++; clearTimeout(advT); clearInterval(tick); try { au.pause(); au.removeAttribute("src"); au.load(); } catch (e) {} if (HAS_TTS && mode === "tts") { try { speechSynthesis.cancel(); } catch (e) {} } });
+
+    function pad() { app.style.paddingBottom = (dock.offsetHeight + 14) + "px"; }
+    function setPose(p) { if (!fimg || p === poseNow) return; poseNow = p; var s = narrSrc(p); if (s && fimg.getAttribute("src") !== s) fimg.setAttribute("src", s); flash(fl, "ls-pop", 400); }
+    function segFill(p) {
+      p = Math.max(0, Math.min(1, p || 0));
+      segEls.forEach(function (s, k) { var f = s.firstChild; s.classList.toggle("on", k === i); s.classList.toggle("done", k < i || !!(ls.heard && ls.heard[k])); f.style.width = (k < i ? 100 : k === i ? p * 100 : 0) + "%"; });
+    }
+    function draw() {
+      var sl = S[i] || {}, sh = sl.show || null, caps = capList(sl), capT = caps.join(" · ");
+      vis.innerHTML = '<div class="ls-vin">' + showHTML(sh, l, false, capT) + "</div>" +
+        (canExplore && sh && sh.stage ? '<button class="ls-xbtn" id="lsExplore" type="button">🔍 Изучить схему</button>' : "");
+      if ($("lsExplore")) $("lsExplore").onclick = function () { var at = i; stop(); explore(l, function () { startCheck(l); }, function () { lesson(lid, { start: at, autoplay: true }); }); };
+      vis.className = "ls-vis" + (sh && sh.stage ? " is-stage" : sh ? " is-pic" : " is-title");
+      flash(vis.firstChild, "ls-in", 450);
+      decorateShow(vis, sh);
+      var svg = vis.querySelector(".stage svg");
+      if (svg && sh && sh.stage) svg.addEventListener("click", function (e) {   // можно потрогать любую часть — она подсветится и подпишется
+        var el = e.target.closest("[data-part]"); if (!el) return;
+        var pk = el.getAttribute("data-part"), parts = partsOf(sh.stage); if (!parts[pk]) return;
+        focusPart(svg, pk, "sel"); labels(svg, parts, [pk]);
+      });
+      // подпись слайда — заголовок в облачке (у слайда без картинки она крупно на титульной карточке); слова из неё подсвечены в тексте
+      $("lsCap").innerHTML = capT && sh ? '<span class="ls-capt">' + esc(capT) + "</span>" : "";
+      var terms = [];
+      caps.forEach(function (c) { c.split(/[,;:—–·]|\s+и\s+|\s+или\s+/).forEach(function (t) { t = t.replace(/[!?.«»"()]/g, "").trim(); if (t.length >= 3) terms.push(t); }); });
+      $("lsSay").innerHTML = markTerms(sl.say, terms);
+      $("lsNum").textContent = (i + 1) + " / " + N;
+      setPose(narrPose(i, N, sh));
+      $("lsFinal").hidden = i !== N - 1;
+      $("lsPrev").disabled = i === 0; $("lsNext").disabled = i === N - 1;
+      segFill(0); ui(); pad();
+      later(function () { revealAbove(bub, dock); }, 60);   // облачко с текстом не должно прятаться под панелью
+    }
+    function markHeard() { if (!ls.heard || typeof ls.heard !== "object") ls.heard = {}; ls.heard[i] = 1; }
+    function ui() {
+      var pb = $("lsPlay"); pb.innerHTML = playing ? IC.pause : IC.play; pb.setAttribute("aria-label", playing ? "Пауза" : "Слушать");
+      pb.classList.toggle("paused", !playing);
+      fl.classList.toggle("talking", playing && mode !== "timer");
+      bub.classList.toggle("speaking", playing && mode !== "timer");
+      $("lsSpeed").textContent = (pf.speed < 1 ? "🐢 " : pf.speed > 1 ? "🐇 " : "⏱ ") + String(pf.speed).replace(".", ",") + "×";
+      $("lsSpeed").title = "Скорость речи: 0,75× — медленнее, 1× — обычно, 1,25× — быстрее";
+      var md = $("lsMode"), miss = mode === "timer" || mode === "tts";
+      md.textContent = !started ? "" : mode === "audio" ? "🔊" : mode === "tts" ? "🗣 голос браузера" : mode === "timer" ? "📖 читай" : "";
+      md.title = mode === "timer" ? "Озвучки пока нет: читай текст, слайды листаются сами" : "";
+      var tb = $("lsTts"); if (tb) { tb.hidden = !miss; tb.setAttribute("aria-pressed", pf.tts ? "true" : "false"); }
+      $("lsSubs").setAttribute("aria-pressed", pf.subs ? "true" : "false");
+      $("lsAuto").setAttribute("aria-pressed", pf.auto ? "true" : "false");
+    }
+    function stop() {
+      gen++; clearTimeout(advT); clearInterval(tick); tick = 0;
+      try { au.pause(); } catch (e) {}
+      if (HAS_TTS && mode === "tts") { try { speechSynthesis.cancel(); } catch (e) {} }
+      playing = false;
+    }
+    function go(k, play) {
+      stop(); i = Math.max(0, Math.min(N - 1, k)); mode = ""; ended = false;
+      ls.at = i; save(); draw();
+      if (play) speak(); else ui();
+    }
+    function readMs(sl) { return 1500 + plain(sl.say).length * 62; }
+    function speak() {
+      stop(); started = true; ended = false; playing = true;
+      var g = gen, sl = S[i] || {}, src = audioSrc(lid, i, sl);
+      segFill(0);
+      if (!audioMissing(lid, src)) {
+        mode = "audio"; curSrc = src;
+        if (au.getAttribute("src") !== src) au.setAttribute("src", src); else { try { au.currentTime = 0; } catch (e) {} }
+        au.defaultPlaybackRate = au.playbackRate = pf.speed;
+        var p; try { p = au.play(); } catch (e) {}
+        if (p && p.catch) p.catch(function (e) {
+          if (g !== gen) return;
+          if (e && e.name === "NotAllowedError") { playing = false; started = false; $("lsStart").hidden = false; $("lsMain").hidden = true; ui(); pad(); }
+        });
+      } else fallback(g);
+      ui();
+    }
+    function fallback(g) {
+      if (g !== gen) return;
+      if (pf.tts && HAS_TTS && pickVoice()) { mode = "tts"; ts.ch = chunks(S[i].say); ts.k = 0; ttsNext(g); }
+      else { mode = "timer"; tm.el = 0; tm.dur = readMs(S[i] || {}); runTimer(g); }
+      ui();
+    }
+    function runTimer(g) {
+      clearInterval(tick); tm.last = Date.now();
+      tick = setInterval(function () {
+        if (g !== gen) { clearInterval(tick); return; }
+        var n = Date.now(); tm.el += (n - tm.last) * pf.speed; tm.last = n;
+        segFill(tm.el / tm.dur);
+        if (tm.el >= tm.dur) { clearInterval(tick); tick = 0; slideEnd(g); }
+      }, 100);
+      timers.push(tick);
+    }
+    function ttsNext(g) {
+      if (g !== gen) return;
+      if (ts.k >= ts.ch.length) return slideEnd(g);
+      var u = new SpeechSynthesisUtterance(ts.ch[ts.k]); u.lang = "ru-RU"; var v = pickVoice(); if (v) u.voice = v; u.rate = pf.speed; u.pitch = 1.08;
+      u.onend = function () { if (g !== gen) return; ts.k++; segFill(ts.k / ts.ch.length); ttsNext(g); };
+      u.onerror = function (e) { if (g !== gen || (e && /interrupt|cancel/.test(e.error))) return; mode = "timer"; tm.el = 0; tm.dur = readMs(S[i] || {}); runTimer(g); ui(); };
+      try { speechSynthesis.speak(u); } catch (e) { u.onerror({}); }
+    }
+    function slideEnd(g) {
+      if (g != null && g !== gen) return;
+      playing = false; ended = true; markHeard(); segFill(1); ui();
+      if (i >= N - 1) { ls.done = 1; ls.at = 0; save(); setPose("happy"); flash($("lsFinal"), "popin", 500); }
+      else { save(); if (pf.auto) advT = later(function () { go(i + 1, true); }, 600); }
+    }
+    function resume() {
+      if (!started || ended || !mode) return speak();
+      playing = true; var g = gen;
+      if (mode === "audio") { au.playbackRate = pf.speed; var p; try { p = au.play(); } catch (e) {} if (p && p.catch) p.catch(function () {}); }
+      else if (mode === "tts") ttsNext(g);
+      else runTimer(g);
+      ui();
+    }
+    function toggle() { if (!started) return begin(i); if (playing) { stop(); ui(); } else resume(); }
+    function begin(k) { $("lsStart").hidden = true; $("lsMain").hidden = false; go(k, true); }
+    function toCheck() { stop(); if (back) back(); else startCheck(l); }
+
+    au.addEventListener("playing", function () { if (mode !== "audio") return; astat(lid).ok++; ui();
+      if (i + 1 < N) { var ns = audioSrc(lid, i + 1, S[i + 1]); if (!audioBad[ns] && (!pre || pre._s !== ns)) { pre = new Audio(); pre._s = ns; pre.preload = "auto"; pre.onerror = function () { audioBad[ns] = 1; }; pre.src = ns; } }
+    });
+    au.addEventListener("timeupdate", function () { if (mode === "audio" && au.duration) segFill(au.currentTime / au.duration); });
+    au.addEventListener("ended", function () { if (mode === "audio" && playing) slideEnd(gen); });
+    au.addEventListener("error", function () {
+      if (!curSrc || !au.getAttribute("src")) return;
+      if (!audioBad[curSrc]) { audioBad[curSrc] = 1; astat(lid).fail++; }
+      if (mode === "audio" && playing) fallback(gen);
+    });
+
+    $("lsGo").onclick = function () { begin(resumeAt || i); };
+    if ($("lsFrom0")) $("lsFrom0").onclick = function () { begin(0); };
+    $("lsPlay").onclick = toggle;
+    $("lsRep").onclick = function () { if (!started) { $("lsStart").hidden = true; $("lsMain").hidden = false; } speak(); };
+    $("lsPrev").onclick = function () { go(i - 1, started); };
+    $("lsNext").onclick = function () { go(i + 1, started); };
+    segEls.forEach(function (s) { s.onclick = function () { if (!started) { $("lsStart").hidden = true; $("lsMain").hidden = false; started = true; } go(+s.dataset.k, true); }; });
+    $("lsSkip").onclick = toCheck;
+    $("lsDone").onclick = function () { if (i === N - 1) { ls.done = 1; save(); } toCheck(); };
+    $("lsRestart").onclick = function () { $("lsStart").hidden = true; $("lsMain").hidden = false; go(0, true); };
+    $("lsSpeed").onclick = function () { pf.speed = SPEEDS[(SPEEDS.indexOf(pf.speed) + 1) % SPEEDS.length] || 1; save(); if (mode === "audio") au.playbackRate = pf.speed; ui(); };
+    $("lsSubs").onclick = function () { pf.subs = pf.subs ? 0 : 1; save(); bub.classList.toggle("nosubs", !pf.subs); ui(); };
+    $("lsAuto").onclick = function () { pf.auto = pf.auto ? 0 : 1; save(); if (!pf.auto) clearTimeout(advT); else if (ended && i < N - 1) advT = later(function () { go(i + 1, true); }, 600); ui(); };
+    if ($("lsTts")) $("lsTts").onclick = function () { pf.tts = pf.tts ? 0 : 1; save(); if (playing || ended) speak(); else ui(); };
+    // клавиатура: пробел — пауза/play, ← → — слайды
+    listen(document, "keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))) return;
+      if (e.key === " " || e.key === "Spacebar") { e.preventDefault(); if (!e.repeat) toggle(); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); if (!started) begin(i); else go(i + 1, true); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); if (started) go(i - 1, true); }
+    });
+    listen(document, "keyup", function (e) { if (e.key === " " || e.key === "Spacebar") e.preventDefault(); });   // пробел не «нажимает» кнопку в фокусе второй раз
+
+    i = opt.start != null ? i : (resumeAt || 0);
+    draw();
+    window.addEventListener("load", pad, { once: true });
+    if (opt.autoplay) begin(i);
+  }
+  function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c; }
+
+  // список всех уроков (кнопка «🎧 Уроки» на главной)
+  function lessonsList() {
+    cur = "~lessons";
+    var ids = LEVELS.filter(function (l) { return lessonOf(l.id); }).map(function (l) { return l.id; });
+    Object.keys(lessonsAll()).forEach(function (id) { if (ids.indexOf(id) < 0 && lessonOf(id)) ids.push(id); });
+    var h = '<div class="topbar"><button class="back" id="back" type="button" aria-label="В меню">← Меню</button><div class="tb-title"><span class="tb-ico">🎧</span><span class="tb-name">Уроки ' + esc(narr().name ? "с " + narr().name.replace(/а$/, "ой") : "") + "</span></div></div>" +
+      '<p class="qsub center ls-listhint">Здесь все объяснения по темам. Слушай перед проверкой или когда нужно повторить.</p><div class="levels lslist">';
+    ids.forEach(function (id) {
+      var L = lessonOf(id), l = lvlById(id) || { id: id, title: L.title }, s = (P.lessons && P.lessons[id]) || {}, N = L.slides.length;
+      var stt = s.done ? '<span class="tick" title="Прослушан">✓</span>' : s.at ? '<span class="ls-at">' + (s.at + 1) + "/" + N + "</span>" : '<span class="ls-new">новый</span>';
+      h += '<button type="button" class="lvl' + (s.done ? " done" : "") + '" data-id="' + esc(id) + '" style="' + themeStyle(l) + '"><span class="ico">' + ico(l) + '</span><span class="ltxt"><b>' + esc(L.title || l.title) + "</b><small>🎧 " + N + " " + plural(N, "слайд", "слайда", "слайдов") + (s.done ? " · прослушан" : s.at ? " · остановился на " + (s.at + 1) : "") + '</small></span><span class="lright">' + stt + "</span></button>";
+    });
+    h += "</div>";
+    screen(h, "inlvl");
+    app.querySelectorAll(".lslist .lvl").forEach(function (b) { b.onclick = function () { want = "lesson"; goLevel(b.dataset.id); }; });
   }
 
   // ---------------- прохождение шагов ----------------
   function run(l, steps) {
-    var i = 0, firstTry = 0, mistakes = [], streak = 0, lastPct = 0;
+    var i = 0, firstTry = 0, mistakes = [], streak = 0, lastPct = 0, retry = false;
     function step() {
       if (i >= steps.length) return finish();
       var st = steps[i];
+      cur = l.id;
       screen(topbar(l, i, steps.length) + '<main class="step enter" id="body"></main>', "inlvl");
       var prog = document.getElementById("prog"), pct = Math.round(i / steps.length * 100);
       prog.style.width = lastPct + "%";
       requestAnimationFrame(function () { requestAnimationFrame(function () { prog.style.width = Math.max(pct, 2) + "%"; }); });
       lastPct = pct;
       var sk = document.getElementById("streak"); if (streak >= 3) sk.textContent = "🔥" + streak + " ";
-      var answered = false;
+      var answered = false, again = retry;
+      retry = false;
       var api = {
         body: document.getElementById("body"), level: l,
-        done: function (ok, info, label, explain) {
+        // ex (необяз.) — данные для пояснения: { chosen, chosenWhy, right, why, demo, verb }
+        done: function (ok, info, label, explain, ex) {
           if (answered) return; answered = true;
-          if (ok === true) { firstTry++; streak++; } else { streak = 0; mistakes.push(label || st.q || (st.item && st.item.name) || ""); }
-          feedback(ok === true, info, explain);
+          if (again) { if (ok === true) streak++; else streak = 0; }      // повтор после урока: не считаем ни «с первой попытки», ни новую ошибку
+          else if (ok === true) { firstTry++; streak++; } else { streak = 0; mistakes.push(label || st.q || (st.item && st.item.name) || ""); }
+          feedback(ok === true, info, explain, ex, st);
         },
         hint: function (bad, txt) { pill(txt, bad); }
       };
+      if (again) pill("🎧 Урок прослушан — попробуй ещё раз!", false);
       (STEPS[st.t] || STEPS.mcq)(st, api);
     }
-    function feedback(ok, info, explain) {
+    function feedback(ok, info, explain, ex, st) {
       var el = sheetEl(), fired = false;
       function go() { if (fired) return; fired = true; i++; step(); }
       sheetNext = go;
       if (ok) {
-        var ms = explain ? 2200 : 1200;
+        var why = ex && ex.why ? esc(ex.why) : "", body = why || info || "";
+        var len = String(body).replace(/<[^>]*>/g, "").length;
+        // время на чтение пояснения: ~45 мс на символ, от 1.8 до 7 с; без пояснения — 1.2 с
+        var ms = len ? Math.max(1800, Math.min(7000, 1300 + len * 45)) : (explain ? 2200 : 1200);
         el.className = "sheet show good";
-        el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✔</span>' + pick(PRAISE) + '<span class="sh-skip">дальше ▶</span></div>' +
-          (info ? '<div class="sh-info">' + info + "</div>" : "") +
+        el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✔</span>' + (why ? "Верно!" : pick(PRAISE)) + '<span class="sh-skip">дальше ▶</span></div>' +
+          (body ? '<div class="sh-info">' + body + "</div>" : "") +
           '<div class="sh-timer"><i style="animation-duration:' + ms + 'ms"></i></div></div>';
         later(go, ms);
         later(function () {
@@ -487,11 +1001,33 @@
         }, 60);
         var b = app.querySelector("#body"); if (b) b.classList.add("win");
       } else {
-        el.className = "sheet show bad";
-        el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✘</span>Запомни правильный ответ</div>' +
-          (info ? '<div class="sh-info">' + info + "</div>" : "") +
-          '<button class="btn primary xl" id="gotit" type="button">Понятно ▶</button></div>';
+        var lid = lessonFor(l, st), demo = ex && ex.demo, seekD = ex && (ex.seek || ex.demo);
+        var lk = lid ? '<button class="linkbtn fb-lesson" id="fbLesson" type="button">🎧 Повторить это в уроке</button>' : "";
+        if (ex && ex.right != null) {
+          var rows = "";
+          if (ex.chosen != null && ex.chosen !== "") rows += '<div class="fb-row no"><span class="fb-i">✘</span><div><small>' + esc(ex.verb || "Ты выбрал") + ":</small> <b>" + esc(ex.chosen) + "</b>" + (ex.chosenWhy ? " — " + esc(ex.chosenWhy) : "") + "</div></div>";
+          rows += '<div class="fb-row yes"><span class="fb-i">✔</span><div><small>Правильно:</small> <b>' + esc(ex.right) + "</b>" + (ex.why ? " — " + esc(ex.why) : "") + "</div></div>";
+          el.className = "sheet show bad";
+          el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✘</span>' + (ex.chosen ? "Не совсем так" : "Запомни правильный ответ") + "</div>" +
+            '<div class="fb-body' + (demo ? " has-demo" : "") + '"><div class="fb-rows">' + rows + "</div>" + (demo ? demoHTML(demo) : "") + "</div>" +
+            '<div class="fb-act"><button class="btn primary xl" id="gotit" type="button">Понятно ▶</button>' + lk + "</div></div>";
+          if (demo) decorateDemo(el.querySelector(".fb-demo"), demo);
+        } else {
+          el.className = "sheet show bad";
+          el.innerHTML = '<div class="sh-in"><div class="sh-head"><span class="sh-ico">✘</span>Запомни правильный ответ</div>' +
+            (info ? '<div class="sh-info">' + info + "</div>" : "") +
+            '<div class="fb-act"><button class="btn primary xl" id="gotit" type="button">Понятно ▶</button>' + lk + "</div></div>";
+        }
         var gbtn = document.getElementById("gotit"); gbtn.onclick = go;
+        var lb = document.getElementById("fbLesson");
+        if (lb) lb.onclick = function () {
+          var txt = [[ex && ex.right, 3], [seekD && seekD.part && partsOf(seekD.stage)[seekD.part] ? partsOf(seekD.stage)[seekD.part].name : "", 3], [st && (st.q || (st.item && st.item.name)), 1], [ex && ex.why, 1]];
+          var at;
+          if (lid === "?") { var fa = findAnywhere(seekD, txt); lid = fa[0]; at = fa[1]; } else at = findSlide(lessonOf(lid), seekD, txt);
+          if (!lid) return;
+          fired = true; sheetNext = null; hideSheet();
+          lesson(lid, { start: at, autoplay: true, back: function () { retry = true; step(); } });
+        };
         try { gbtn.focus({ preventScroll: true }); } catch (e) {}
         later(function () { revealAbove(app.querySelector(".ok, .hit-target, .slot.filled, #slot"), el); }, 80);
       }
@@ -505,7 +1041,7 @@
         stars: n, emoji: n === 3 ? "🏆" : n === 2 ? "🥈" : "🌱",
         title: n === 3 ? "Отлично! Ты мастер!" : n === 2 ? "Хорошо! Ещё чуть-чуть" : "Есть над чем поработать",
         score: [[firstTry + "/" + steps.length, "с первой попытки"], ["+" + gained, "XP"]],
-        mistakes: mistakes, again: function () { open(l.id); }, confetti: n === 3
+        mistakes: mistakes, again: function () { want = "check"; open(l.id); }, confetti: n === 3
       });
     }
     step();
@@ -527,12 +1063,16 @@
     if (r.mistakes && r.mistakes.length) h += '<div class="card mistakes"><h3>📌 Повтори</h3><ul>' + r.mistakes.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul></div>";
     h += '<div class="actions sticky">' +
       (nx ? '<button class="btn primary xl" id="nextlvl" type="button" style="' + themeStyle(nx) + '"><span>Следующий уровень ▶</span><small>' + ico(nx) + " " + esc(nx.title) + "</small></button>" : "") +
-      '<div class="row2"><button class="btn ghost" id="again" type="button">↻ Ещё раз</button><button class="btn ' + (nx ? "ghost" : "primary") + '" id="menu" type="button">☰ Меню</button></div></div>';
+      '<div class="row2"><button class="btn ghost" id="again" type="button">↻ Ещё раз</button><button class="btn ' + (nx ? "ghost" : "primary") + '" id="menu" type="button">☰ Меню</button></div>' +
+      (lessonOf(l.id) ? '<button class="btn ghost" id="relisten" type="button">🎧 Переслушать урок</button>' : "") + "</div>";
     screen(h, "inlvl");
+    var rl = document.getElementById("relisten"); if (rl) rl.onclick = function () { lesson(l.id, { autoplay: true }); };
     document.getElementById("again").onclick = r.again;
     document.getElementById("menu").onclick = toMenu;
     var b = document.getElementById("nextlvl");
-    if (b) b.onclick = function () { if (pushed) location.replace("#" + nx.id); else open(nx.id); };
+    // всегда меняем hash (replace — без новой записи в истории): иначе после прямой ссылки #уровень
+    // в адресе оставался старый уровень и перезагрузка открывала не тот
+    if (b) b.onclick = function () { if (location.hash === "#" + nx.id) open(nx.id); else location.replace("#" + nx.id); };
     app.querySelectorAll(".stars.big span").forEach(function (x, k) { x.style.animationDelay = (250 + k * 220) + "ms"; });
     if (r.confetti) confetti();
   }
@@ -543,9 +1083,9 @@
 
   STEPS.find = function (st, api) {
     var parts = partsOf(st.svg), targets = st.target || [];
-    api.body.innerHTML = qcard("🔎 Найди на рисунке", esc(st.q)) + stageHTML(st.svg);
+    api.body.innerHTML = qcard("🔎 Найди на рисунке", esc(st.q)) + stageHTML(st.svg) + '<div class="findhint" id="fhint" hidden></div>';
     bindZoom(api.body);
-    var svg = api.body.querySelector(".stage svg"), wrong = 0, over = false;
+    var svg = api.body.querySelector(".stage svg"), wrong = 0, over = false, firstBad = null, fh = api.body.querySelector("#fhint");
     if (!svg) { api.done(true, "", st.q, false); return; }
     svg.addEventListener("click", function (e) {
       if (over) return;
@@ -559,11 +1099,23 @@
         var tk = targets[0], tp = parts[tk] || p || { name: "", fn: "" };
         var tel = partEl(svg, tk) || el;
         svg.querySelectorAll(".hint-glow").forEach(function (n) { n.classList.remove("hint-glow"); });
-        tel.classList.add("hit-target"); flash(el, "hit-ok", 1200);
+        focusPart(svg, tk, "ok");
         labels(svg, parts, [tk]);
-        api.done(!wrong, "<b>" + esc(tp.name) + "</b> — " + esc(tp.fn), tp.name + " — " + tp.fn, true);
+        if (fh) fh.hidden = true;
+        var fp = firstBad && parts[firstBad], seek = { stage: st.svg, part: tk };
+        api.done(!wrong, "<b>" + esc(tp.name) + "</b> — " + esc(tp.fn), tp.name + " — " + tp.fn, true,
+          wrong ? { verb: "Сначала ты нажал", chosen: fp ? fp.name : "", chosenWhy: fp ? firstSentence(fp.fn) + (st.wrong && st.wrong[firstBad] ? " " + st.wrong[firstBad] : "") : "", right: tp.name, why: st.why || tp.fn, seek: seek }
+            : (st.why ? { why: st.why, seek: seek } : null));
       } else {
-        wrong++; flash(el, "hit-bad", 500);
+        wrong++; if (!firstBad) firstBad = k; focusPart(svg, k, "bad"); flash(el, "hit-bad", 500);
+        if (fh && p) {   // что нажал и чем это отличается от нужного — остаётся под рисунком
+          fh.hidden = false;
+          fh.innerHTML = '<span class="fb-i">✘</span><div>Это <b>' + esc(p.name) + "</b> — " + esc(firstSentence(p.fn)) + (st.wrong && st.wrong[k] ? " " + esc(st.wrong[k]) : "") +
+            (wrong >= 2 ? '<br><span class="fh-tip">✨ Нужная часть мигает на рисунке.</span>' : "") + "</div>";
+          flash(fh, "popin", 400);
+        }
+        labels(svg, parts, [k]);
+        (function (sv) { clearTimeout(sv._uf); sv._uf = setTimeout(function () { if (!over) { unfocus(sv); var lg = sv.querySelector(".labels"); if (lg) lg.innerHTML = ""; } }, 1600); })(svg);
         if (wrong >= 2) {
           var t = partEl(svg, targets[0]); if (t) t.classList.add("hint-glow");
           api.hint(true, "Это — <b>" + esc(p ? p.name : "не то") + "</b>. Подсказка: нужная часть мигает ✨");
@@ -583,7 +1135,8 @@
         btns.forEach(function (x) { x.disabled = true; });
         if (btns[st.a]) btns[st.a].classList.add("ok"); if (!ok) b.classList.add("no");
         var why = st.why ? esc(st.why) : "";
-        api.done(ok, ok ? why : "<b>" + esc(st.opts[st.a]) + "</b>" + (why ? "<br>" + why : ""), st.q + " → " + st.opts[st.a], !!st.why);
+        api.done(ok, ok ? why : "<b>" + esc(st.opts[st.a]) + "</b>" + (why ? "<br>" + why : ""), st.q + " → " + st.opts[st.a], !!st.why,
+          ok ? { why: st.why, seek: st.demo } : { chosen: st.opts[k], chosenWhy: wrongWhy(st, st.opts[k]), right: st.opts[st.a], why: st.why, demo: st.demo });
       };
     });
   };
@@ -597,8 +1150,9 @@
         var v = b.dataset.v === "1", ok = v === !!st.a;
         btns.forEach(function (x) { x.disabled = true; });
         btns[st.a ? 0 : 1].classList.add("ok"); if (!ok) b.classList.add("no");
-        var why = st.why ? esc(st.why) : "";
-        api.done(ok, ok ? why : "<b>" + (st.a ? "Это правда." : "Это ложь.") + "</b>" + (why ? " " + why : ""), st.q + " — " + (st.a ? "правда" : "ложь"), !!st.why);
+        var why = st.why ? esc(st.why) : "", said = v ? "Правда" : "Ложь";
+        api.done(ok, ok ? why : "<b>" + (st.a ? "Это правда." : "Это ложь.") + "</b>" + (why ? " " + why : ""), st.q + " — " + (st.a ? "правда" : "ложь"), !!st.why,
+          ok ? { why: st.why, seek: st.demo } : { chosen: said, chosenWhy: wrongWhy(st, said) || wrongWhy(st, String(v)), right: st.a ? "Правда" : "Ложь", why: st.why || "", demo: st.demo });
       };
     });
   };
@@ -611,7 +1165,7 @@
     var h = qcard("✏️ Вставь пропущенное слово", q) + '<div class="chips">';
     bank.forEach(function (w) { h += '<button type="button" class="chip">' + esc(w) + "</button>"; });
     api.body.innerHTML = h + "</div>";
-    var tried = false, done = false;
+    var tried = false, done = false, firstW = null;
     api.body.querySelectorAll(".chip").forEach(function (c) {
       c.onclick = function () {
         if (done || c.classList.contains("used")) return;
@@ -619,9 +1173,11 @@
         slot.textContent = w;
         if (w === st.a) {
           done = true; slot.className = "slot inl filled"; c.classList.add("ok");
-          api.done(!tried, tried ? esc(String(st.q).replace("___", st.a)) : (st.why ? esc(st.why) : ""), String(st.q).replace("___", st.a), !!st.why);
+          var full = String(st.q).replace("___", st.a);
+          api.done(!tried, tried ? esc(full) : (st.why ? esc(st.why) : ""), full, !!st.why,
+            tried ? { verb: "Ты вставил", chosen: firstW, chosenWhy: wrongWhy(st, firstW), right: st.a, why: st.why ? st.why + " (" + full + ")" : "«" + full + "»", demo: st.demo } : { why: st.why, seek: st.demo });
         } else {
-          tried = true; slot.className = "slot inl no"; c.classList.add("used");
+          tried = true; if (firstW == null) firstW = w; slot.className = "slot inl no"; c.classList.add("used");
           flash(slot, "shake", 450);
           api.hint(true, "«" + esc(w) + "» не подходит. Подумай ещё!");
         }
@@ -634,9 +1190,9 @@
     var left = pairs.map(function (p, k) { return { k: k, t: p[0] }; });
     var right = shuffle(pairs.map(function (p, k) { return { k: k, t: p[1] }; }));
     var h = qcard("🔗 Соедини пары", esc(st.q), '<div class="qsub">Нажми слева, потом справа.</div>') + '<div class="match"><div class="col">';
-    left.forEach(function (x) { h += '<button type="button" class="mitem" data-side="L" data-k="' + x.k + '">' + esc(x.t) + "</button>"; });
+    left.forEach(function (x) { h += '<button type="button" class="mitem" data-side="L" data-k="' + x.k + '">' + shy(esc(x.t)) + "</button>"; });
     h += '</div><div class="col">';
-    right.forEach(function (x) { h += '<button type="button" class="mitem" data-side="R" data-k="' + x.k + '">' + esc(x.t) + "</button>"; });
+    right.forEach(function (x) { h += '<button type="button" class="mitem" data-side="R" data-k="' + x.k + '">' + shy(esc(x.t)) + "</button>"; });
     api.body.innerHTML = h + "</div></div>";
     var sel = null, errors = 0, left_ = pairs.length, n = 0;
     api.body.querySelectorAll(".mitem").forEach(function (b) {
@@ -670,7 +1226,7 @@
   STEPS.sort = function (st, api) {
     var it = st.item || {}, bins = st.bins || [];
     var h = '<div class="sortcard"><div class="qkind">🗂️ Куда отнести?</div><div class="pic">' + itemPic(it) + '</div><div class="name">' + esc(it.name) + '</div></div><div class="bins' + (bins.length === 3 ? " three" : "") + '">';
-    bins.forEach(function (b, k) { h += '<button type="button" class="bin" data-k="' + k + '">' + esc(b) + "</button>"; });
+    bins.forEach(function (b, k) { h += '<button type="button" class="bin" data-k="' + k + '">' + shy(esc(b)) + "</button>"; });
     api.body.innerHTML = h + "</div>";
     var bb = api.body.querySelectorAll(".bin");
     bb.forEach(function (b) {
@@ -678,8 +1234,9 @@
         var ok = +b.dataset.k === it.bin;
         bb.forEach(function (x) { x.disabled = true; });
         if (bb[it.bin]) bb[it.bin].classList.add("ok"); if (!ok) b.classList.add("no");
-        var why = it.why ? esc(it.why) : "";
-        api.done(ok, ok ? why : "<b>" + esc(it.name) + " — " + esc(bins[it.bin]) + "</b>" + (why ? "<br>" + why : ""), it.name + " — " + bins[it.bin], !!it.why);
+        var why = it.why ? esc(it.why) : "", k = +b.dataset.k;
+        api.done(ok, ok ? why : "<b>" + esc(it.name) + " — " + esc(bins[it.bin]) + "</b>" + (why ? "<br>" + why : ""), it.name + " — " + bins[it.bin], !!it.why,
+          ok ? { why: it.why || st.why, seek: it.demo || st.demo } : { verb: "Ты отнёс в", chosen: bins[k], chosenWhy: wrongWhy(it, bins[k]) || wrongWhy(st, bins[k]), right: it.name + " → " + bins[it.bin], why: it.why || st.why, demo: it.demo || st.demo });
       };
     });
   };
@@ -769,7 +1326,7 @@
       h += "<dl>" + (b.dl || []).map(function (d) { return "<dt>" + esc(d[0]) + "</dt><dd>" + esc(d[1]) + "</dd>"; }).join("") + "</dl></section>";
     });
     var keys = ART.cheatStages || Object.keys(STAGES);
-    keys.forEach(function (key) { var s = stage(key); if (s) h += '<section class="card csec"><h3>' + esc(s.title || "Схема") + "</h3>" + stageHTML(key) + "</section>"; });
+    keys.forEach(function (key) { var s = stage(key), pp = partsOf(key); if (s) h += '<section class="card csec"><h3>' + esc(s.title || "Схема") + "</h3>" + stageHTML(key) + legendHTML(pp, Object.keys(pp), false) + "</section>"; });
     h += "</div>";
     screen(h, "inlvl");
     bindZoom(app);
@@ -810,7 +1367,7 @@
   // Публичный API — для расширения новыми режимами/типами шагов
   Engine = window.Engine = { _icoFail: icoFail, _guideFail: guideFail, guidePic: guidePic, ico: ico,
     steps: STEPS, screen: screen, topbar: topbar, result: result, home: home, open: open, toMenu: toMenu,
-    progress: function () { return P; }, save: save, pill: pill, esc: esc, shuffle: shuffle, confetti: confetti
+    progress: function () { return P; }, save: save, lesson: lesson, lessons: lessonsList, check: function (id) { startCheck(lvlById(id)); }, pill: pill, esc: esc, shuffle: shuffle, confetti: confetti
   };
 
   if (G.title) document.title = G.title + (G.subject ? " — " + G.subject : "");

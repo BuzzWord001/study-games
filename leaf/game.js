@@ -57,6 +57,14 @@
       },
       cheatStages: ["cross", "outer"],
       item: function (it) { return it.icon ? S.icon(it.icon, it.name) : S.plant(it.name); },
+      // иконка для уроков и пояснений: show: { icon: "cmp-palmate" } или { icon: "кактус" } (видоизменения)
+      icon: function (k, name) { return S.icon(k, name) || (S.plant ? S.plant(k) : ""); },
+      iconNames: {
+        "simple-pinnate": "Простой лист, перистое жилкование", "simple-palmate": "Простой лист, пальчатое жилкование",
+        "simple-parallel": "Параллельное жилкование", "simple-arcuate": "Дуговое жилкование",
+        "cmp-pinnate": "Непарноперистосложный", "cmp-paripinnate": "Парноперистосложный", "cmp-palmate": "Пальчатосложный", "cmp-ternate": "Тройчатосложный",
+        "arr-alt": "Очерёдное", "arr-opp": "Супротивное", "arr-whorl": "Мутовчатое"
+      },
       hero: S.hero,
       levelImg: "img/ico_{id}.webp" // нет файла → эмодзи уровня
     },
@@ -82,6 +90,12 @@
         "Шпаргалка у корней Древа — всё по листу на одной странице."
       ]
     },
+    // рассказчица уроков (lessons.js): позы — первый слайд wave, показ части/иконки point, последний happy, иначе talk
+    narrator: {
+      name: "Флора",
+      poses: { wave: "img/flora_wave.webp", talk: "img/flora_talk.webp", point: "img/flora_point.webp", happy: "img/flora_happy.webp" }
+    },
+    audioBase: "audio/",                 // озвучка: audio/<уровень>_01.mp3, _02.mp3 … (нет файла — текст + автопереход)
     confetti: ["🍃", "🌿", "⭐", "☀️"],
     scene: function (el) { if (window.LeafScene) window.LeafScene(el); }
   };
