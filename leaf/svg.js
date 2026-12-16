@@ -154,7 +154,7 @@
     s += '<text x="22" y="11" font-size="11" fill="#7a8a70">верхняя сторона листа (свет)</text>';
     s += '<text x="22" y="366" font-size="11" fill="#7a8a70">нижняя сторона листа</text>';
     s += '<rect data-part="air" x="20" y="166" width="600" height="138" fill="#fff1cc"/>';
-    s += '<rect data-part="cuticle" x="20" y="14" width="600" height="10" rx="4" fill="#f0d86a" stroke="#c9ad37"/>';
+    s += '<g data-part="cuticle"><rect x="20" y="2" width="600" height="22" fill="transparent"/><rect x="20" y="14" width="600" height="10" rx="4" fill="#f0d86a" stroke="#c9ad37"/></g>';
     var i, x, k;
     var up = '<g data-part="epi_up">';
     for (i = 0; i < 12; i++) up += '<rect x="' + (20 + i * 50) + '" y="24" width="50" height="34" fill="#e8f3ff" stroke="#8fb3cf" stroke-width="1.5"/>';
@@ -180,7 +180,7 @@
     s += sp + "</g>";
     // жилка
     var v = '<g data-part="vein"><circle cx="320" cy="234" r="54" fill="#efe0bd" stroke="#a9874f" stroke-width="2.5"/>' +
-      '<g data-part="fibers"><circle cx="320" cy="234" r="49" fill="none" stroke="#d9bd84" stroke-width="9"/>' +
+      '<g data-part="fibers"><circle cx="320" cy="234" r="50" fill="none" stroke="transparent" stroke-width="16" pointer-events="stroke"/><circle cx="320" cy="234" r="49" fill="none" stroke="#d9bd84" stroke-width="9"/>' +
       '<circle cx="320" cy="234" r="49" fill="none" stroke="#a9874f" stroke-width="1" stroke-dasharray="3 4"/></g>';
     v += '<g data-part="xylem"><rect x="276" y="194" width="88" height="40" rx="12" fill="#dbe8f6"/>';
     [[294, 210, 9], [318, 206, 10], [342, 210, 9], [304, 226, 6.5], [330, 226, 6.5]].forEach(function (c) {
@@ -201,7 +201,7 @@
       '<ellipse cx="440" cy="316" rx="3.6" ry="2.6" fill="#2e7d32"/><ellipse cx="451" cy="322" rx="3.6" ry="2.6" fill="#2e7d32"/>' +
       '<ellipse cx="489" cy="316" rx="3.6" ry="2.6" fill="#2e7d32"/><ellipse cx="500" cy="322" rx="3.6" ry="2.6" fill="#2e7d32"/></g>';
     s += st + "</g>";
-    s += '<rect data-part="cuticle" x="20" y="334" width="600" height="8" rx="4" fill="#f0d86a" stroke="#c9ad37"/>';
+    s += '<g data-part="cuticle"><rect x="20" y="334" width="600" height="20" fill="transparent"/><rect x="20" y="334" width="600" height="8" rx="4" fill="#f0d86a" stroke="#c9ad37"/></g>';
     return '<svg viewBox="0 0 640 372" xmlns="http://www.w3.org/2000/svg">' + s + '<g class="labels"></g></svg>';
   }
 

@@ -46,7 +46,7 @@ header.top h1{font-size:22px;margin:0;flex:1}
 
 /* svg-схемы */
 .stage{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:8px;position:relative}
-.stage svg{width:100%;height:auto;display:block;touch-action:manipulation}
+.stage svg{width:100%;height:auto;max-height:72vh;display:block;touch-action:manipulation}
 [data-part]{cursor:pointer}
 .hit-ok{animation:ok .9s}
 .hit-bad{animation:bad .5s}
@@ -62,6 +62,8 @@ header.top h1{font-size:22px;margin:0;flex:1}
 .opt.ok{border-color:var(--good);background:#e6f6e3}
 .opt.no{border-color:var(--bad);background:#fdeceb}
 .opt:disabled{cursor:default}
+.opt:disabled,.bin:disabled{color:#7b8776}
+.opt.ok,.opt.no,.bin.ok,.bin.no{color:var(--ink)}
 .tf{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 /* сортировка */

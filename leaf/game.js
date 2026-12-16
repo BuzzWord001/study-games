@@ -277,7 +277,7 @@
         } else {
           errors++; s.classList.add("no"); setTimeout(function () { s.classList.remove("no"); }, 500);
           var other = (s.dataset.s === "L" ? Rr : L).indexOf(w) >= 0;
-          api.hint(true, other ? "«" + esc(w) + "» — не с той стороны стрелки!" : "«" + esc(w) + "» в фотосинтезе не участвует.");
+          api.hint(true, other ? "«" + esc(w) + "» — не с той стороны стрелки!" : "«" + esc(w) + "» не входит в уравнение фотосинтеза.");
         }
       };
     });
@@ -290,10 +290,10 @@
 
   // ---------------- устные билеты ----------------
   function cards(l) {
-    var deck = shuffle(D.CARDS.map(function (c, k) { return k; })), pos = 0, known = 0, again = [];
+    var deck = shuffle(D.CARDS.map(function (c, k) { return k; })), pos = 0, known = 0, again = [], retry = false;
     function show() {
       if (pos >= deck.length) {
-        if (again.length) { deck = shuffle(again); again = []; pos = 0; toast("Повторяем те, что не знал"); }
+        if (again.length) { deck = shuffle(again); again = []; pos = 0; retry = true; toast("Повторяем те, что не знал"); }
         else {
           app.innerHTML = bar(l) + '<div class="card result"><div class="big">🎓</div><h2>Все билеты пройдены!</h2><p>Знал сразу: <b>' + known + " из " + D.CARDS.length + '</b></p><div class="row"><button class="btn ghost" id="again">Ещё раз</button><button class="btn" id="menu">В меню</button></div></div>';
           backBtn(); document.getElementById("again").onclick = function () { cards(l); }; document.getElementById("menu").onclick = home;
@@ -308,7 +308,7 @@
         '<div class="row" id="r2" style="display:none"><button class="btn ghost" id="no">😕 Не знал</button><button class="btn" id="yes">😎 Знал</button></div>';
       backBtn();
       document.getElementById("show").onclick = function () { document.getElementById("fc").classList.add("open"); document.getElementById("r1").style.display = "none"; document.getElementById("r2").style.display = ""; };
-      document.getElementById("yes").onclick = function () { known++; pos++; show(); };
+      document.getElementById("yes").onclick = function () { if (!retry) known++; pos++; show(); };
       document.getElementById("no").onclick = function () { again.push(deck[pos]); pos++; show(); };
     }
     show();
