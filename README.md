@@ -3,15 +3,24 @@
 Сайт: https://buzzword001.github.io/study-games/ — статический (GitHub Pages), без сборки и внешних библиотек.
 
 ## Структура
+Три уровня: **портал** (предметы) → **предмет** (путь по темам) → **тема** (одинаковые вкладки-разделы) → игра темы.
 ```
 games/
-  index.html        портал: карточки всех игр (данные — из games.js)
-  games.js          реестр игр: window.GAMES = [{ id, title, subject, href, icon, … }], window.SUBJECTS
+  index.html        портал: «Продолжить», «Сейчас в школе», карточки предметов (обложка, значок, «Пройдено N из M тем»)
+  subject.html      предмет: ?s=<id> — путь тем по разделам и четвертям, «сейчас в школе», поиск, фильтр четвертей; готовые темы яркие, будущие — «скоро»
+  topic.html        тема: ?t=<id>[#раздел] — вкладки Объяснение · Игра · Проверка · Шпаргалка · Задачи для доски · Опыт и практика · К СОЧ / СОР
+                    (показываются только существующие); тема «скоро» — спокойная заглушка + ссылка на учебник и готовые темы
+  curriculum.js     ПРОГРАММА: window.SUBJECTS = { id: { title, icon, color:[c1,c2], book, order } },
+                    window.CURRICULUM = { id: [ { id, title, quarter, topics: [ { id, title, paras, pages, now } ] } ] }
+  topics.js         ЧТО ГОТОВО: window.TOPIC_CONTENT = { "<id темы>": { status, game, cover, desc, storageKey, maxStars, parts: { lesson, play, quiz, cheat, board, lab, soch } } }
+  img/subjects/     картинки портала: cover-<предмет>.webp (обложки 16:9), ico-<предмет>.webp (значки), ico-sec-<раздел>.webp (значки вкладок)
   shared/
-    engine.js       общий движок: главная с «деревом уровней», «Изучи схему», шаги mcq/tf/fill/match/sort/eq/find,
+    portal.js       портал (все три страницы): данные, прогресс сайта, разметка; Portal.home() / .subject() / .topic()
+    portal.css      стили портала (поверх style.css; цвет предмета — --c1/--c2)
+    engine.js       общий движок игр: главная с «деревом уровней», «Изучи схему», шаги mcq/tf/fill/match/sort/eq/find,
                     результат, билеты, шпаргалка, прогресс/XP/звёзды, конфетти, нижняя панель ответа
     style.css       общая тема (CSS-переменные --accent, --c1/--c2 у уровней)
-  leaf/             игра «Строение листа» (Оживи Древо)
+  leaf/             игра «Строение листа» (Оживи Древо) = тема bio-leaf
     index.html      подключает ../shared/style.css, свои файлы и ../shared/engine.js
     data.js         содержание (window.LEAF): уровни, вопросы, билеты, шпаргалка, части рисунков
     svg.js          рисунки (внешнее строение, срез, иконки растений, видоизменения)
@@ -20,19 +29,31 @@ games/
     audio/          озвучка уроков: <уровень>_01.mp3, _02.mp3 … (нет файла — урок идёт текстом)
     qvoice.js       озвучка вопросов проверки (window.QVOICE: «текст вопроса» → фраза для уха; __right/__wrong — реакции)
     audio/q/        mp3 вопросов: <fnv1a32(ключ)>.mp3 — список: python leaf/_src/tools/qvoice_list.py [--missing]
-    game.js         конфиг игры для движка (window.GAME)
+    game.js         конфиг игры для движка (window.GAME); portal → ../topic.html?t=bio-leaf («← К теме»)
     style.css       только стили листа
     img/            картинки (фон, гид «Хлоп»)
-  _template/        шаблон новой игры + README «как сделать игру за 10 минут»
+  _template/        шаблон новой игры + README «как сделать тему за 10 минут»
+  _src/             НЕ публикуется (.gitignore): tools/gen_subjects.py — генерация картинок портала, gen/subjects/ — исходники png
 ```
 
-## Добавить игру
-1. `cp -r _template <id>` и заполни `<id>/data.js` (формат — `_template/README.md`).
-2. Добавь строку в `games.js`.
-3. Пройди игру в браузере (телефон 390×844 и ПК).
+### Адреса
+- Портал: `./` · предмет: `subject.html?s=bio` · тема: `topic.html?t=bio-leaf` (вкладка: `#play`, `#quiz`, …).
+- Игра на движке: `leaf/` (главная), `leaf/#lessons` (оглавление уроков), `leaf/#<уровень>` (уровень), `leaf/#cards` (билеты), `leaf/#cheat` (шпаргалка), `leaf/#boss`.
+  Старая ссылка `…/study-games/leaf/` работает как раньше.
+
+## Добавить тему / предмет (10 минут)
+1. Тема или предмет в `curriculum.js` (если их ещё нет) — одна строка `{ id, title, paras, pages, now }` в разделе предмета.
+2. `cp -r _template <папка>` и заполни `data.js` / `lessons.js` (формат — `_template/README.md`); в `GAME`: `portal: "../topic.html?t=<id>"`, `portalLabel: "← К теме"`.
+3. Запись в `topics.js`: `"<id>": { status: "ready", game: "<папка>/", storageKey, maxStars, parts: { lesson: "<папка>/#lessons", play: "<папка>/", … } }`.
+4. Пройди в браузере (телефон 390×844 и ПК), `python release.py`.
+Картинки нового предмета: допиши его в `COVERS`/`ICONS` в `_src/tools/gen_subjects.py` и запусти `python _src/tools/gen_subjects.py cover-<x> ico-<x>`
+(ключ Gemini берётся из .env на ПК; модель gemini-3-pro-image; готовые webp ≤150 КБ кладутся в `img/subjects/`).
+Значок/обложка выбираются по названию предмета (Биология → bio, Физика → phys, …, см. `ALIAS` в `shared/portal.js`) или явно полями `cover`, `iconImg` в `SUBJECTS`.
 
 ## Прогресс
-Хранится в `localStorage` браузера: ключ `study_<id>_progress_v1` или `storageKey` игры (у листа — `leaf7_progress_v1`).
+Сайт: `localStorage["study_site_v1"]` = `{ last: { t, part, at }, lastBy: { предмет: тема }, seen: { тема: время }, done: { тема: 1 } }`
+(«Продолжить», отметка «Я разобрался»). Тема считается пройденной, если отмечена вручную или набрано ≥ 80% звёзд игры.
+Игры: ключ `study_<id>_progress_v1` или `storageKey` игры (у листа — `leaf7_progress_v1`).
 Формат: `{ stars: { levelId: 1..3 }, xp: число, cardsDone: 1, lessons: { levelId: { seen, at, done, heard } }, lp: { speed, subs, auto, tts } }`
 (`lessons` — где остановился в уроке и прослушан ли он; `lp` — настройки плеера уроков).
 
@@ -58,4 +79,4 @@ games/
 - `Engine.lesson(levelId, { start, autoplay, back })`, `Engine.lessons()`, `Engine.check(levelId)` — урок / список уроков / проверка.
 
 ## Публикация
-Перед каждым `git push` запускай `python release.py`: он ставит всем .js/.css метку версии `?v=…` (иначе браузеры до 10 минут и дольше показывают старые файлы из кэша) и пишет «версия ДД.ММ ЧЧ:ММ» в правый нижний угол страницы — по ней видно, что открылась свежая.
+Перед каждым `git push` запускай `python release.py`: он во ВСЕХ .html (index, subject, topic, игры) ставит всем .js/.css метку версии `?v=…` (иначе браузеры до 10 минут и дольше показывают старые файлы из кэша) и пишет «версия ДД.ММ ЧЧ:ММ» в правый нижний угол страницы — по ней видно, что открылась свежая.

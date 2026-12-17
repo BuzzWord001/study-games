@@ -1,4 +1,4 @@
-// ШАБЛОН ИГРЫ. Скопируй папку _template в games/<id>/, поменяй этот файл и добавь строку в games/games.js.
+// ШАБЛОН ИГРЫ. Скопируй папку _template в games/<id>/, поменяй этот файл и добавь запись темы в games/topics.js (см. README.md).
 // Формат всех полей — в README.md рядом.
 (function () {
   "use strict";
@@ -26,7 +26,7 @@
     title: "Шаблон игры",
     subtitle: "Пример всех типов шагов",
     subject: "📚 Предмет · 7 класс",
-    portal: "../",                       // ссылка «← Все игры»
+    portal: "../",                       // ссылка назад; для темы: "../topic.html?t=<id темы>" и portalLabel: "← К теме"
     // уроки (lessons.js): рассказчик и папка с озвучкой — необязательно
     // narrator: { name: "Флора", poses: { wave: "img/n_wave.webp", talk: "img/n_talk.webp", point: "img/n_point.webp", happy: "img/n_happy.webp" } },
     // audioBase: "audio/",

@@ -104,6 +104,7 @@
   window.addEventListener("hashchange", function () {
     var h = decodeURIComponent(location.hash.replace("#", ""));
     if (!h) { if (cur !== null) home(); }
+    else if (h === "lessons") { if (cur !== "~lessons" && hasLessons()) lessonsList(); }   // ссылка «#lessons» — оглавление уроков (с портала)
     else if (h !== cur && lvlById(h)) open(h);
   });
   function goLevel(id) { pushed = true; if (location.hash === "#" + id) open(id); else location.hash = id; }
@@ -245,7 +246,7 @@
     });
     any = any || !!P.cardsDone;
     var nx = nextToPlay(), pct = total ? got / total : 0, C = 2 * Math.PI * 30;
-    var h = '<div class="homebar glass">' + (G.portal ? '<a class="tolobby" href="' + esc(G.portal) + '">← Все игры</a>' : "<span></span>") +
+    var h = '<div class="homebar glass">' + (G.portal ? '<a class="tolobby" href="' + esc(G.portal) + '">' + esc(G.portalLabel || "← Все игры") + "</a>" : "<span></span>") +
       (hasLessons() ? '<button type="button" class="badge lsbadge" id="lsAll">🎧 Уроки</button>' : "") +
       '<span class="badge">⭐ ' + got + "/" + total + '</span><span class="badge xpb">⚡ ' + P.xp + " XP</span></div>";
     h += '<header class="hero glass">' +
@@ -1947,5 +1948,6 @@
   if (G.title) document.title = G.title + (G.subject ? " — " + G.subject : "");
   initScene();
   var start = decodeURIComponent(location.hash.replace("#", ""));
-  if (start && lvlById(start)) open(start); else home();
+  if (start === "lessons" && hasLessons()) lessonsList();
+  else if (start && lvlById(start)) open(start); else home();
 })();

@@ -1,9 +1,9 @@
 # Перед каждой публикацией: python release.py
-# Ставит всем .js/.css в index.html метку версии ?v=..., чтобы браузер не показывал старые файлы из кэша,
+# Ставит всем .js/.css во всех .html (портал, subject.html, topic.html, игры) метку версии ?v=..., чтобы браузер не показывал старые файлы из кэша,
 # и пишет номер версии в уголок страницы (видно, что открылась свежая).
 import re, glob, io, datetime
 v = datetime.datetime.now().strftime("%d.%m %H:%M"); stamp = datetime.datetime.now().strftime("%Y%m%d%H%M")
-for p in glob.glob("**/index.html", recursive=True):
+for p in glob.glob("**/*.html", recursive=True):
     if "_src" in p: continue
     s = io.open(p, encoding="utf-8", newline="").read()
     s = re.sub(r'((?:src|href)="(?!https?:)[^"#?]+\.(?:js|css))(?:\?v=\d+)?"', r'\1?v=' + stamp + '"', s)
