@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15100c">
+<title>Карта мира — игра по географии</title>
+<meta name="description" content="Учебная игра: страны и столицы мира по континентам. Снимай заплатки с карты и узнавай, чем знаменита каждая страна.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='46' fill='%231f5a78'/><path d='M30 30q12-8 22 2t18 4q6 10-4 18t-16 16q-10 4-12-8t-12-14q-4-10 4-18z' fill='%23e9c48f' stroke='%235a3b21' stroke-width='3'/></svg>">
+<link rel="stylesheet" href="style.css?v=202612180355">
+</head>
+<body>
+<div id="map" class="map" aria-label="Карта мира"></div>
+<header id="top" class="top"></header>
+<div id="ctrls" class="ctrls" aria-label="Масштаб карты">
+  <button id="zin" aria-label="Приблизить" title="Приблизить (+)">+</button>
+  <button id="zout" aria-label="Отдалить" title="Отдалить (−)">−</button>
+  <button id="zfit" aria-label="Показать целиком" title="Показать целиком (0)"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</div>
+<section id="panel" class="panel" aria-live="polite"></section>
+<div id="sheet" class="sheet" hidden></div>
+<div id="page" class="page" hidden></div>
+<canvas id="confetti" class="confetti" aria-hidden="true"></canvas>
+<noscript><p style="color:#fff;padding:20px">Для игры нужен JavaScript.</p></noscript>
+<script src="data/world.js?v=202612180355"></script>
+<script src="data/facts.js?v=202612180355"></script>
+<script src="map.js?v=202612180355"></script>
+<script src="game.js?v=202612180355"></script>
+<div id="ver" style="position:fixed;right:6px;bottom:2px;font:600 10px system-ui;color:rgba(0,0,0,.45);pointer-events:none;z-index:9999">версия 18.12 03:55</div>
+</body>
+</html>

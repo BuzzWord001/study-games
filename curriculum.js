@@ -181,6 +181,7 @@ window.CURRICULUM = {
       { id: "geo-names-south", title: "Названия на карте: Африка, Австралия, Антарктида", paras: "§6", pages: "стр. 37–42" },
       { id: "geo-names-america", title: "Названия на карте: Южная и Северная Америка", paras: "§7", pages: "стр. 43–46" },
       { id: "geo-names-eurasia", title: "Названия на карте: Евразия", paras: "§8", pages: "стр. 47–58" },
+      { id: "geo-world", title: "Карта мира: страны и столицы", paras: "§6–8", pages: "" },
     ]},
     { id: "geo-s3", title: "Раздел III. Литосфера", quarter: 1, topics: [
       { id: "geo-earth-inside", title: "Строение Земли", paras: "§9", pages: "стр. 59–61" },
