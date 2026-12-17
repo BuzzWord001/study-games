@@ -902,3 +902,53 @@ body.cn-wide .cn-xm{display:none}
 }
 .ls.fit .ls-who{position:sticky;top:-10px;z-index:1;background:#fff;margin:-10px -6px 4px;padding:10px 6px 2px}
 @media (max-width:899px){ .ls.fit .ls-bub{max-height:calc(var(--lsH,500px) * .4)} }
+
+/* ================= голос вопросов: рассказчица у карточки вопроса ================= */
+.qv{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.qv .qcard,.qv .sortcard{flex:1;min-width:0;margin-bottom:0}
+.qv-fl{flex:none;position:relative;width:72px;height:72px;margin-top:4px;padding:0;border:3px solid #fff;border-radius:50%;overflow:hidden;cursor:pointer;
+  background:radial-gradient(circle at 50% 35%,#f4fde9 0 55%,#d9f2c4 100%);box-shadow:0 4px 12px rgba(24,70,30,.22)}
+.qv-fl img{position:absolute;left:-34%;top:-14%;width:182%;height:auto;max-width:none;pointer-events:none;user-select:none;-webkit-user-drag:none}
+.qv-fl::after{content:"";position:absolute;inset:-3px;border-radius:50%;box-shadow:0 0 0 0 rgba(47,191,90,0);pointer-events:none}
+.qv.talking .qv-fl{border-color:#bff0c4}
+.qv.talking .qv-fl::after{animation:qvring 1.1s ease-out infinite}
+.qv.talking .qv-fl img{animation:qvtalk .9s ease-in-out infinite;transform-origin:50% 60%}
+@keyframes qvring{0%{box-shadow:0 0 0 0 rgba(47,191,90,.55)}100%{box-shadow:0 0 0 10px rgba(47,191,90,0)}}
+@keyframes qvtalk{0%,100%{transform:translateY(0) rotate(0)}35%{transform:translateY(-2px) rotate(-1.2deg)}70%{transform:translateY(-1px) rotate(.9deg)}}
+/* облачко: хвостик к рассказчице */
+.qv-bub{position:relative}
+.qv:not(.no-fl) .qv-bub::before{content:"";position:absolute;left:-9px;top:30px;width:18px;height:18px;background:#fff;transform:rotate(45deg);
+  border-radius:3px;box-shadow:-3px 3px 5px rgba(24,70,30,.07)}
+.qv-head{display:flex;align-items:center;gap:8px;margin-bottom:2px;align-self:stretch}
+.qv-head .qkind{flex:1;min-width:0;margin-bottom:0}
+.sortcard .qv-head .qkind{align-self:auto}
+.qv-rep{flex:none;display:inline-flex;align-items:center;gap:5px;min-height:42px;padding:4px 14px 4px 10px;border:0;border-radius:999px;
+  font-size:15px;font-weight:800;color:#0f5a2c;background:color-mix(in srgb,var(--c1,#3ccf6e) 18%,#fff);
+  box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--c1,#3ccf6e) 45%,#fff);white-space:nowrap;touch-action:manipulation}
+.qv-rep:hover{background:color-mix(in srgb,var(--c1,#3ccf6e) 28%,#fff)}
+.qv-rep:active{transform:scale(.96)}
+.qv-rep .qv-ic{font-size:18px;line-height:1}
+.qv-rep.on{background:color-mix(in srgb,var(--c1,#3ccf6e) 34%,#fff)}
+.qv-rep.on .qv-ic{animation:qvic .8s ease-in-out infinite}
+@keyframes qvic{50%{transform:scale(1.18)}}
+/* звук в шапке проверки */
+.tb-snd{flex:none;width:44px;height:44px;border:0;border-radius:50%;font-size:20px;line-height:1;background:rgba(255,255,255,.92);box-shadow:0 2px 0 rgba(0,0,0,.12)}
+.tb-snd.off{background:#ffe3df}
+.qv-pop{position:absolute;right:10px;top:calc(100% + 6px);z-index:6;width:min(320px,calc(100vw - 20px));background:#fff;border-radius:999px;
+  box-shadow:0 10px 28px rgba(20,60,30,.28);color:var(--ink);animation:popin .25s}
+.qv-pop[hidden]{display:none}
+.qv-pop .ls-vol{border-color:transparent}
+@media (max-width:560px){
+  .qv{gap:8px}
+  .qv-fl{width:58px;height:58px;margin-top:2px}
+  .qv:not(.no-fl) .qv-bub::before{top:22px}
+  .qv-rep{min-height:40px;padding:4px 12px 4px 9px;font-size:14px}
+  .qv-rep .qv-l2{display:none}
+  .qv-head .qkind{font-size:12px;letter-spacing:.03em}
+  .tb-snd{width:40px;height:40px;font-size:18px}
+  .topbar{gap:8px}
+}
+@media (prefers-reduced-motion:reduce){
+  .qv.talking .qv-fl img,.qv.talking .qv-fl::after,.qv-rep.on .qv-ic{animation:none!important}
+  .qv.talking .qv-fl{box-shadow:0 0 0 4px rgba(47,191,90,.45),0 4px 12px rgba(24,70,30,.22)}
+}

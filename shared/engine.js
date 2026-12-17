@@ -1268,6 +1268,221 @@
     var nav = app.querySelector(".cn"); if (nav) bindNav(nav, {});
   }
 
+  // ================= ГОЛОС ВОПРОСОВ: рассказчица (GAME.narrator) озвучивает вопрос проверки =================
+  // Текст для уха: window.QVOICE (или GAME.qvoice) = { "<точный текст вопроса>": "фраза", __right: [...], __wrong: [...] }.
+  //   Ключ шага (qvKey): st.voice || st.q; «Куда отнести?» — "Куда отнести: <имя> → <корзина> | <корзина> …"; «Собери уравнение» — его q (GAME.eq.q).
+  //   Нет ключа в QVOICE — читается сам текст вопроса (очищенный).
+  // Аудио: GAME.qaudioBase (по умолчанию audioBase + "q/") + fnv1a32(ключ) + ".mp3"; реакции — ключи "__right:N" / "__wrong:N".
+  //   Нет файла → голос браузера (ru-RU); нет и его — только текст в облачке. Громкость/«без звука» — общие с уроком (P.lp.vol / P.lp.mute).
+  function fnv1a(s) {
+    s = String(s); var b;
+    if (window.TextEncoder) b = new TextEncoder().encode(s);
+    else { var u = unescape(encodeURIComponent(s)); b = []; for (var j = 0; j < u.length; j++) b.push(u.charCodeAt(j)); }
+    var h = 0x811c9dc5;
+    for (var i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return ("0000000" + (h >>> 0).toString(16)).slice(-8);
+  }
+  function qvDict() { return G.qvoice || window.QVOICE || {}; }
+  function qvKey(st) {
+    if (!st) return "";
+    if (st.voice) return st.voice;
+    if (st.t === "sort") return "Куда отнести: " + ((st.item && st.item.name) || "") + " → " + (st.bins || []).join(" | ");
+    if (st.t === "eq") return st.q || (G.eq && G.eq.q) || "Собери уравнение";
+    return st.q || "";
+  }
+  // текст для уха без словаря: без скобок, формул и пропусков
+  function earText(t) {
+    return plain(t).replace(/_{2,}/g, "пропуск").replace(/CO₂/g, "углекислый газ").replace(/O₂/g, "кислород").replace(/H₂O/g, "вода")
+      .replace(/\([^)]*\)/g, "").replace(/→/g, ", ").replace(/\s+/g, " ").trim();
+  }
+  function qvText(key, st) {
+    var d = qvDict(), v = d[key];
+    if (typeof v === "string" && v) return v;
+    if (st && st.t === "sort") return earText(((st.item && st.item.name) || "") + ". Куда отнести?");
+    return earText(key);
+  }
+  function qvSrc(key) {
+    var b = G.qaudioBase != null ? G.qaudioBase : (typeof G.audioBase === "string" ? G.audioBase : "audio/") + "q/";
+    if (typeof b === "function") return b(key, fnv1a(key));
+    return b + fnv1a(key) + ".mp3" + (BUILD ? "?v=" + BUILD : "");
+  }
+  // один общий <audio> на всю проверку: новый звук стартует, только когда старый затих (~120 мс)
+  var QV = (function () {
+    var au = null, gen = 0, fadeIv = 0, bad = {}, okN = 0, failN = 0, curSrc = "", failedG = -1, onTalk = null, talking = false;
+    var touched = false;
+    ["pointerdown", "keydown", "touchstart"].forEach(function (ev) { document.addEventListener(ev, function () { touched = true; }, true); });
+    function canAuto() { var ua = navigator.userActivation; return touched || !!(ua && ua.hasBeenActive); }
+    function setTalk(on) { talking = !!on; if (onTalk) try { onTalk(talking); } catch (e) {} }
+    function setV(v) { try { au.volume = Math.max(0, Math.min(1, v)); } catch (e) {} }
+    function ramp(to, ms, done) {
+      clearInterval(fadeIv); fadeIv = 0;
+      var from = au.volume, t0 = Date.now();
+      if (!(ms > 0) || Math.abs(to - from) < 0.01) { setV(to); if (done) done(); return; }
+      fadeIv = setInterval(function () {
+        var q = Math.min(1, (Date.now() - t0) / ms); setV(from + (to - from) * q);
+        if (q >= 1) { clearInterval(fadeIv); fadeIv = 0; if (done) done(); }
+      }, 12);
+    }
+    function el() {
+      if (au) return au;
+      au = new Audio(); au.preload = "auto";
+      au.addEventListener("playing", function () { if (au._g === gen) { okN++; setTalk(true); } });
+      au.addEventListener("ended", function () { if (au._g === gen) setTalk(false); });
+      au.addEventListener("error", function () { if (au._g === gen && au.getAttribute("src") === curSrc) fail(gen); });
+      return au;
+    }
+    function missing(src) { return !!bad[src] || (failN >= 3 && !okN); }
+    // заглушить текущее: <audio> — затухание и пауза, голос браузера — сразу; cb — когда тихо
+    function hush(cb, ms) {
+      if (HAS_TTS) { try { if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); } catch (e) {} }
+      if (!au || au.paused) { if (cb) cb(); return; }
+      ramp(0, ms == null ? 120 : ms, function () { try { au.pause(); } catch (e) {} if (cb) cb(); });
+    }
+    function stop(ms) { gen++; setTalk(false); hush(null, ms); }
+    function fail(g) {
+      if (g !== gen || failedG === g) return; failedG = g;
+      if (curSrc && !bad[curSrc]) { bad[curSrc] = 1; failN++; }
+      try { au.pause(); } catch (e) {}
+      tts(g, au && au._t);
+    }
+    function tts(g, text) {
+      if (g !== gen) return;
+      var v = sndVol();
+      if (!HAS_TTS || !text || !v) { setTalk(false); return; }
+      var all = []; try { all = speechSynthesis.getVoices() || []; } catch (e) {}
+      var voice = pickVoice();
+      if (all.length && !voice) { setTalk(false); return; }   // русского голоса нет — только текст
+      try { speechSynthesis.cancel(); } catch (e) {}
+      var parts = chunks(text), k = 0;
+      (function next() {
+        if (g !== gen) return;
+        if (k >= parts.length) { setTalk(false); return; }
+        var u = new SpeechSynthesisUtterance(parts[k++]); u.lang = "ru-RU"; if (voice) try { u.voice = voice; } catch (e) {} u.rate = 1; u.pitch = 1.08; u.volume = sndVol();
+        u.onend = function () { if (g === gen) next(); };
+        u.onerror = function () { if (g === gen) setTalk(false); };
+        setTalk(true);
+        try { speechSynthesis.speak(u); } catch (e) { setTalk(false); }
+      })();
+    }
+    // сказать фразу: key — ключ аудио, text — что читать голосом браузера, если файла нет
+    function say(key, text) {
+      stop();
+      var g = gen;
+      if (!sndVol()) return false;
+      var src = qvSrc(key), a = el();
+      hush(function () {
+        if (g !== gen) return;
+        if (missing(src)) return tts(g, text);
+        curSrc = src; a._g = g; a._t = text;
+        if (a.getAttribute("src") !== src) a.setAttribute("src", src); else { try { a.currentTime = 0; } catch (e) {} }
+        a.muted = false; setV(0);
+        var p; try { p = a.play(); } catch (e) { p = null; }
+        if (p && p.then) p.then(function () { if (g === gen) ramp(sndVol(), 60); }, function (e) {
+          if (g !== gen) return;
+          if (e && e.name === "NotAllowedError") { setTalk(false); return; }   // браузер не дал играть без касания — ждём «Повторить»
+          if (e && e.name === "AbortError") return;
+          fail(g);
+        });
+        else ramp(sndVol(), 60);
+      });
+      return true;
+    }
+    function applyVol() {
+      if (!au) return;
+      if (!sndVol()) { stop(80); return; }
+      if (!au.paused && !fadeIv) setV(sndVol());
+    }
+    document.addEventListener("visibilitychange", function () { if (document.hidden) stop(0); });
+    window.addEventListener("pagehide", function () { stop(0); });
+    return { say: say, stop: stop, canAuto: canAuto, applyVol: applyVol, talk: function (f) { onTalk = f; if (!f) talking = false; }, isTalking: function () { return talking; } };
+  })();
+
+  // громкость в шапке проверки: 🔊/🔇, по тапу — ползунок (те же настройки, что в уроке)
+  function qvVolUI(bar) {
+    if (!bar || bar.querySelector(".tb-snd")) return;
+    var pf = lpref();
+    var cnt = bar.querySelector(".tb-count");
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "tb-snd"; b.id = "tbSnd"; b.setAttribute("aria-haspopup", "true"); b.setAttribute("aria-expanded", "false");
+    bar.insertBefore(b, cnt || null);
+    var pop = document.createElement("div");
+    pop.className = "qv-pop"; pop.id = "qvPop"; pop.hidden = true;
+    pop.innerHTML = '<div class="ls-vol" role="group" aria-label="Громкость голоса"><button class="lv-mute" type="button"></button>' +
+      '<input class="lv-rng" type="range" min="0" max="100" step="5" aria-label="Громкость"><span class="lv-val"></span></div>';
+    bar.appendChild(pop);
+    var m = pop.querySelector(".lv-mute"), r = pop.querySelector(".lv-rng"), val = pop.querySelector(".lv-val"), box = pop.querySelector(".ls-vol");
+    function ui() {
+      var v = Math.round(pf.vol * 100), off = pf.mute || v === 0;
+      var ic = off ? "🔇" : v < 40 ? "🔈" : v < 75 ? "🔉" : "🔊";
+      b.textContent = ic; m.textContent = ic;
+      b.setAttribute("aria-label", "Звук: " + (off ? "выключен" : v + "%") + ". Нажми, чтобы настроить");
+      b.classList.toggle("off", off);
+      m.setAttribute("aria-pressed", pf.mute ? "true" : "false"); m.setAttribute("aria-label", pf.mute ? "Включить звук" : "Выключить звук");
+      if (+r.value !== v) r.value = v;
+      r.style.setProperty("--p", v + "%"); r.setAttribute("aria-valuetext", pf.mute ? "без звука" : v + "%");
+      val.textContent = pf.mute ? "выкл" : v + "%";
+      box.classList.toggle("muted", off);
+    }
+    function setVol(v, keep) { pf.vol = Math.max(0, Math.min(1, Math.round(v * 20) / 20)); if (pf.vol > 0) pf.mute = 0; if (keep) save(); QV.applyVol(); ui(); }
+    function openP(on) {
+      pop.hidden = !on; b.setAttribute("aria-expanded", on ? "true" : "false");
+      if (on) try { r.focus({ preventScroll: true }); } catch (e) {}
+    }
+    b.onclick = function (e) { e.stopPropagation(); openP(pop.hidden); };
+    m.onclick = function (e) {
+      e.stopPropagation();
+      var wasOff = pf.mute || pf.vol === 0;
+      if (wasOff) { pf.mute = 0; if (pf.vol === 0) pf.vol = 0.6; } else pf.mute = 1;
+      save(); QV.applyVol(); ui();
+      if (wasOff && Engine._qvRepeat) Engine._qvRepeat();   // звук включили — сразу повторим вопрос
+    };
+    r.addEventListener("input", function () { setVol(+r.value / 100, false); });
+    r.addEventListener("change", function () { setVol(+r.value / 100, true); });
+    listen(document, "pointerdown", function (e) { if (!pop.hidden && !pop.contains(e.target) && e.target !== b) openP(false); }, true);
+    listen(document, "keydown", function (e) { if (e.key === "Escape" && !pop.hidden) { openP(false); try { b.focus(); } catch (er) {} } });
+    ui();
+  }
+
+  // рассказчица у вопроса: аватар + облачко (карточка вопроса) + «🔊 Повторить вопрос»
+  function qvStep(st, body, l) {
+    var card = body.querySelector(".qcard, .sortcard"); if (!card) return null;
+    var key = qvKey(st), text = qvText(key, st);
+    var hasNarr = !!narrSrc("talk");
+    var pose0 = st.t === "find" ? "point" : "talk";
+    var wrap = document.createElement("div");
+    wrap.className = "qv" + (hasNarr ? "" : " no-fl");
+    card.parentNode.insertBefore(wrap, card);
+    if (hasNarr) wrap.insertAdjacentHTML("beforeend", '<button class="qv-fl" type="button" aria-label="' + esc((narr().name || "Рассказчица") + ": повторить вопрос") + '">' +
+      '<img src="' + esc(narrSrc(pose0)) + '" alt="" draggable="false"></button>');
+    wrap.appendChild(card);
+    card.classList.add("qv-bub");
+    var kind = card.querySelector(".qkind");
+    var head = document.createElement("div"); head.className = "qv-head";
+    if (kind) { card.insertBefore(head, kind); head.appendChild(kind); } else card.insertBefore(head, card.firstChild);
+    head.insertAdjacentHTML("beforeend", '<button class="qv-rep" type="button" aria-label="Повторить вопрос"><span class="qv-ic" aria-hidden="true">🔊</span><span class="qv-l1">Повторить</span><span class="qv-l2"> вопрос</span></button>');
+    card.setAttribute("aria-live", "off");
+    var img = wrap.querySelector(".qv-fl img"), rep = head.querySelector(".qv-rep");
+    function pose(p) { var s = narrSrc(p); if (img && s && img.getAttribute("src") !== s) img.setAttribute("src", s); }
+    QV.talk(function (on) { wrap.classList.toggle("talking", on); rep.classList.toggle("on", on); });
+    function play() { if (!sndVol()) { var tb = document.getElementById("tbSnd"); if (tb) flash(tb, "popin", 450); return; } QV.say(key, text); }
+    rep.onclick = function (e) { e.stopPropagation(); play(); };
+    var fl = wrap.querySelector(".qv-fl"); if (fl) fl.onclick = function (e) { e.stopPropagation(); play(); };
+    Engine._qvRepeat = play;
+    offs.push(function () { QV.talk(null); QV.stop(); Engine._qvRepeat = null; });   // переход к другому шагу/экрану — старый звук мягко глохнет
+    if (QV.canAuto() && sndVol()) later(play, RM ? 60 : 280);
+    return {
+      // после ответа: поза и короткая реакция (не мешает панели пояснения — та живёт своим таймером)
+      answer: function (ok) {
+        pose(ok ? "happy" : "talk");
+        if (!sndVol() || !QV.canAuto()) { QV.stop(); return; }
+        var d = qvDict(), list = (ok ? d.__right : d.__wrong);
+        if (!list || !list.length) list = ok ? PRAISE : ["Почти! Посмотри пояснение.", "Не совсем, давай разберём."];
+        var n = Math.floor(Math.random() * list.length);
+        QV.say((ok ? "__right:" : "__wrong:") + n, list[n]);
+      }
+    };
+  }
+
   // ---------------- прохождение шагов ----------------
   function run(l, steps) {
     var i = 0, firstTry = 0, mistakes = [], streak = 0, lastPct = 0, retry = false;
@@ -1291,11 +1506,15 @@
           if (again) { if (ok === true) streak++; else streak = 0; }      // повтор после урока: не считаем ни «с первой попытки», ни новую ошибку
           else if (ok === true) { firstTry++; streak++; } else { streak = 0; mistakes.push(label || st.q || (st.item && st.item.name) || ""); }
           feedback(ok === true, info, explain, ex, st);
+          if (qv) qv.answer(ok === true);
         },
         hint: function (bad, txt) { pill(txt, bad); }
       };
       if (again) pill("🎧 Урок прослушан — попробуй ещё раз!", false);
+      var qv = null;
+      qvVolUI(app.querySelector(".topbar"));
       (STEPS[st.t] || STEPS.mcq)(st, api);
+      if (!answered) qv = qvStep(st, api.body, l);
     }
     function feedback(ok, info, explain, ex, st) {
       var el = sheetEl(), fired = false;
@@ -1345,7 +1564,7 @@
         // тап вне панели (по вопросу) — не жмёт варианты и тоже ставит на паузу
         later(function () {
           listen(document, "click", function (e) {
-            if (fired || (e.target.closest && e.target.closest("#back, .zoom, #sheet"))) return;
+            if (fired || (e.target.closest && e.target.closest("#back, .zoom, #sheet, .tb-snd, .qv-pop"))) return;
             e.preventDefault(); e.stopPropagation(); pauseT(true);
           }, true);
         }, 60);
@@ -1722,7 +1941,7 @@
   Engine = window.Engine = { _icoFail: icoFail, _guideFail: guideFail, guidePic: guidePic, ico: ico,
     steps: STEPS, screen: screen, topbar: topbar, result: result, home: home, open: open, toMenu: toMenu,
     progress: function () { return P; }, save: save, lesson: lesson, lessons: lessonsList, check: function (id) { startCheck(lvlById(id)); }, pill: pill, esc: esc, shuffle: shuffle, confetti: confetti,
-    volume: sndVol
+    volume: sndVol, voice: { hash: fnv1a, key: qvKey, src: qvSrc, say: function (k, t) { return QV.say(k, t || qvText(k)); }, stop: function () { QV.stop(); } }
   };
 
   if (G.title) document.title = G.title + (G.subject ? " — " + G.subject : "");
